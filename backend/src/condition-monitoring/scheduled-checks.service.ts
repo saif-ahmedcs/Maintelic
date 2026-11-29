@@ -21,7 +21,7 @@ import {
   WorkOrderSource,
   WorkOrderStatus,
 } from '../work-orders/entities/work-order.entity';
-import { ACTIVE_WORK_ORDER_STATUSES } from './condition-monitoring.service';
+import { ACTIVE_WORK_ORDER_STATUSES } from '../work-orders/work-order-lifecycle';
 import { AiInsightsService } from '../ai-insights/ai-insights.service';
 import { Asset, AssetStatus } from '../assets/entities/asset.entity';
 
@@ -65,91 +65,12 @@ export class ScheduledChecksService {
           plan.id,
         );
 
-      let aiNote: string | null = null;
-      if (!alreadyNotified) {
-        const asset = await this.dataSource.manager.findOne(Asset, {
-          where: { id: plan.assetId },
-          relations: { assetType: true },
-        });
+      const aiNote = alreadyNotified
+        ? null
+        : await this.generateOverdueAiNote(plan);
 
-        aiNote = await this.aiInsightsService.generate({
-          kind: 'OVERDUE_MAINTENANCE',
-          asset: asset
-            ? {
-                tag: asset.tag,
-                typeName: asset.assetType?.name ?? null,
-                criticality: asset.criticality,
-              }
-            : null,
-          planName: plan.name,
-          intervalDays: plan.intervalDays,
-          dueAt: plan.nextDueAt,
-        });
-      }
-
-      const createdWorkOrder = await this.dataSource.transaction(
-        async (manager) => {
-          const asset = await manager.findOne(Asset, {
-            where: { id: plan.assetId },
-            lock: { mode: 'pessimistic_write' },
-          });
-          if (!asset || asset.status === AssetStatus.DECOMMISSIONED) {
-            return false;
-          }
-
-          const current = await manager
-            .createQueryBuilder(MaintenancePlan, 'plan')
-            .setLock('pessimistic_write')
-            .where('plan.id = :id', { id: plan.id })
-            .getOne();
-          const stillOverdue =
-            !!current &&
-            current.active &&
-            !!current.nextDueAt &&
-            current.nextDueAt <= new Date();
-          if (!current || !current.nextDueAt || !stillOverdue) {
-            return false;
-          }
-
-          const openWorkOrderNow = await manager.exists(WorkOrder, {
-            where: {
-              maintenancePlanId: plan.id,
-              status: In(ACTIVE_WORK_ORDER_STATUSES),
-            },
-          });
-          if (openWorkOrderNow) {
-            return false;
-          }
-
-          const workOrderCreated = await this.generatePlannedWorkOrder(
-            manager,
-            current,
-            current.nextDueAt,
-          );
-
-          const notifiedNow =
-            await this.notificationsService.hasActiveNotification(
-              NotificationType.OVERDUE_MAINTENANCE,
-              'MaintenancePlan',
-              plan.id,
-              manager,
-            );
-          if (!notifiedNow) {
-            await this.notificationsService.record(manager, {
-              type: NotificationType.OVERDUE_MAINTENANCE,
-              relatedEntityType: 'MaintenancePlan',
-              relatedEntityId: plan.id,
-              message: `Maintenance plan "${current.name}" is overdue (was due ${current.nextDueAt.toISOString()}).${
-                workOrderCreated
-                  ? ' A planned work order was opened automatically.'
-                  : ''
-              }`,
-              aiNote,
-            });
-          }
-
-          return workOrderCreated;
-        },
+      const createdWorkOrder = await this.dataSource.transaction((manager) =>
+        this.reconcileOverduePlan(manager, plan, aiNote),
       );
 
       if (createdWorkOrder) {
@@ -162,6 +83,95 @@ export class ScheduledChecksService {
         `Overdue maintenance check: ${duePlans.length} plan(s) due, ${generated} planned work order(s) opened, notifications reconciled.`,
       );
     }
+  }
+
+  private async generateOverdueAiNote(
+    plan: MaintenancePlan,
+  ): Promise<string | null> {
+    const asset = await this.dataSource.manager.findOne(Asset, {
+      where: { id: plan.assetId },
+      relations: { assetType: true },
+    });
+
+    return this.aiInsightsService.generate({
+      kind: 'OVERDUE_MAINTENANCE',
+      asset: asset
+        ? {
+            tag: asset.tag,
+            typeName: asset.assetType?.name ?? null,
+            criticality: asset.criticality,
+          }
+        : null,
+      planName: plan.name,
+      intervalDays: plan.intervalDays,
+      dueAt: plan.nextDueAt,
+    });
+  }
+
+  private async reconcileOverduePlan(
+    manager: EntityManager,
+    plan: MaintenancePlan,
+    aiNote: string | null,
+  ): Promise<boolean> {
+    const asset = await manager.findOne(Asset, {
+      where: { id: plan.assetId },
+      lock: { mode: 'pessimistic_write' },
+    });
+    if (!asset || asset.status === AssetStatus.DECOMMISSIONED) {
+      return false;
+    }
+
+    const current = await manager
+      .createQueryBuilder(MaintenancePlan, 'plan')
+      .setLock('pessimistic_write')
+      .where('plan.id = :id', { id: plan.id })
+      .getOne();
+    const stillOverdue =
+      !!current &&
+      current.active &&
+      !!current.nextDueAt &&
+      current.nextDueAt <= new Date();
+    if (!current || !current.nextDueAt || !stillOverdue) {
+      return false;
+    }
+
+    const openWorkOrderNow = await manager.exists(WorkOrder, {
+      where: {
+        maintenancePlanId: plan.id,
+        status: In(ACTIVE_WORK_ORDER_STATUSES),
+      },
+    });
+    if (openWorkOrderNow) {
+      return false;
+    }
+
+    const workOrderCreated = await this.generatePlannedWorkOrder(
+      manager,
+      current,
+      current.nextDueAt,
+    );
+
+    const notifiedNow = await this.notificationsService.hasActiveNotification(
+      NotificationType.OVERDUE_MAINTENANCE,
+      'MaintenancePlan',
+      plan.id,
+      manager,
+    );
+    if (!notifiedNow) {
+      await this.notificationsService.record(manager, {
+        type: NotificationType.OVERDUE_MAINTENANCE,
+        relatedEntityType: 'MaintenancePlan',
+        relatedEntityId: plan.id,
+        message: `Maintenance plan "${current.name}" is overdue (was due ${current.nextDueAt.toISOString()}).${
+          workOrderCreated
+            ? ' A planned work order was opened automatically.'
+            : ''
+        }`,
+        aiNote,
+      });
+    }
+
+    return workOrderCreated;
   }
 
   private async generatePlannedWorkOrder(
@@ -243,35 +253,9 @@ export class ScheduledChecksService {
         reorderThreshold: part.reorderThreshold,
       });
 
-      await this.dataSource.transaction(async (manager) => {
-        const current = await manager
-          .createQueryBuilder(SparePart, 'part')
-          .setLock('pessimistic_write')
-          .where('part.id = :id', { id: part.id })
-          .getOne();
-        if (!current || current.quantityOnHand > current.reorderThreshold) {
-          return;
-        }
-
-        const notifiedNow =
-          await this.notificationsService.hasActiveNotification(
-            NotificationType.LOW_STOCK,
-            'SparePart',
-            part.id,
-            manager,
-          );
-        if (notifiedNow) {
-          return;
-        }
-
-        await this.notificationsService.record(manager, {
-          type: NotificationType.LOW_STOCK,
-          relatedEntityType: 'SparePart',
-          relatedEntityId: part.id,
-          message: `Spare part ${current.sku} (${current.name}) is at or below its reorder threshold: ${current.quantityOnHand}/${current.reorderThreshold}.`,
-          aiNote,
-        });
-      });
+      await this.dataSource.transaction((manager) =>
+        this.notifyIfStillLow(manager, part, aiNote),
+      );
     }
 
     if (lowStockParts.length > 0) {
@@ -279,5 +263,38 @@ export class ScheduledChecksService {
         `Low-stock check: ${lowStockParts.length} part(s) at/below threshold, notifications reconciled.`,
       );
     }
+  }
+
+  private async notifyIfStillLow(
+    manager: EntityManager,
+    part: SparePart,
+    aiNote: string | null,
+  ): Promise<void> {
+    const current = await manager
+      .createQueryBuilder(SparePart, 'part')
+      .setLock('pessimistic_write')
+      .where('part.id = :id', { id: part.id })
+      .getOne();
+    if (!current || current.quantityOnHand > current.reorderThreshold) {
+      return;
+    }
+
+    const notifiedNow = await this.notificationsService.hasActiveNotification(
+      NotificationType.LOW_STOCK,
+      'SparePart',
+      part.id,
+      manager,
+    );
+    if (notifiedNow) {
+      return;
+    }
+
+    await this.notificationsService.record(manager, {
+      type: NotificationType.LOW_STOCK,
+      relatedEntityType: 'SparePart',
+      relatedEntityId: part.id,
+      message: `Spare part ${current.sku} (${current.name}) is at or below its reorder threshold: ${current.quantityOnHand}/${current.reorderThreshold}.`,
+      aiNote,
+    });
   }
 }
