@@ -229,6 +229,55 @@ describe('WorkOrderDetailPage', () => {
       expect(await screen.findByText('BLOCKED')).toBeInTheDocument();
     });
 
+    it('shows the saved block reason while BLOCKED', async () => {
+      mockSession(['SUPERVISOR']);
+      await signIn({ accessToken: 'token', refreshToken: 'refresh' });
+      mockWorkOrderEndpoints(
+        makeWorkOrder({
+          status: 'BLOCKED',
+          blockReason: 'Waiting on a replacement part',
+        }),
+      );
+
+      renderPage();
+      await screen.findByText('Replace worn seal');
+
+      expect(screen.getByText('Blocked reason')).toBeInTheDocument();
+      expect(
+        screen.getByText('Waiting on a replacement part'),
+      ).toBeInTheDocument();
+    });
+
+    it('shows no block reason section when BLOCKED without a saved reason', async () => {
+      mockSession(['SUPERVISOR']);
+      await signIn({ accessToken: 'token', refreshToken: 'refresh' });
+      mockWorkOrderEndpoints(
+        makeWorkOrder({ status: 'BLOCKED', blockReason: '   ' }),
+      );
+
+      renderPage();
+      await screen.findByText('Replace worn seal');
+
+      expect(screen.queryByText('Blocked reason')).not.toBeInTheDocument();
+    });
+
+    it('does not show a block reason when the work order is not BLOCKED', async () => {
+      mockSession(['SUPERVISOR']);
+      await signIn({ accessToken: 'token', refreshToken: 'refresh' });
+      mockWorkOrderEndpoints(
+        makeWorkOrder({
+          status: 'IN_PROGRESS',
+          blockReason: 'Stale reason',
+        }),
+      );
+
+      renderPage();
+      await screen.findByText('Replace worn seal');
+
+      expect(screen.queryByText('Blocked reason')).not.toBeInTheDocument();
+      expect(screen.queryByText('Stale reason')).not.toBeInTheDocument();
+    });
+
     it('shows the server error and closes the dialog on a conflicting transition', async () => {
       mockSession(['SUPERVISOR']);
       await signIn({ accessToken: 'token', refreshToken: 'refresh' });

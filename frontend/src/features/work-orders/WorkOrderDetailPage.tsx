@@ -286,6 +286,8 @@ export default function WorkOrderDetailPage() {
   const timelineEntries = TIMELINE_FIELDS.filter(
     (field) => workOrder[field.key],
   );
+  const savedBlockReason =
+    workOrder.status === 'BLOCKED' ? workOrder.blockReason?.trim() : null;
 
   const partColumns: TableColumn<WorkOrderPart>[] = [
     {
@@ -366,6 +368,17 @@ export default function WorkOrderDetailPage() {
           </p>
         )}
       </Surface>
+
+      {savedBlockReason && (
+        <Panel padding="dense" className="flex flex-col gap-1">
+          <span className="font-display text-caption font-normal uppercase text-text-silver">
+            Blocked reason
+          </span>
+          <p className="font-ui text-ui font-normal text-text-ash whitespace-pre-wrap break-words">
+            {savedBlockReason}
+          </p>
+        </Panel>
+      )}
 
       {workOrder.aiNote && (
         <Panel padding="dense" className="flex flex-col gap-1">
