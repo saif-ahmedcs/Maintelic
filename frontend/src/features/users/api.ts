@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { request, type QueryParams } from '../../lib/api/client';
 import { paginated } from '../../lib/api/pagination';
+import { can } from '../../lib/auth/roles';
 import { roleSchema, type Role } from '../auth/api';
 
 export const userSchema = z.object({
@@ -43,14 +44,26 @@ export async function listUsers(params: ListUsersParams = {}) {
   return paginated(userSchema).parse(data);
 }
 
+/**
+ * The only user fields needed to label and offer an assignee. `assignable`
+ * mirrors the backend's assignee check (active, and holding ADMIN, SUPERVISOR
+ * or TECHNICIAN); the backend still validates every assignment.
+ */
 export interface UserDirectoryEntry {
   id: string;
   name: string | null;
+  email: string;
+  assignable: boolean;
 }
 
 const DIRECTORY_PAGE_SIZE = 100;
 
-/* GET /users (ADMIN) */
+/**
+ * GET /users (ADMIN), reduced to what labelling and assigning needs.
+ * There is no GET /users/:id, so resolving an id to a name means reading the
+ * list. Walks every page (usually one) and drops roles and the rest so they are
+ * not retained in the query cache.
+ */
 export async function listUserDirectory(): Promise<UserDirectoryEntry[]> {
   const entries: UserDirectoryEntry[] = [];
   let page = 1;
@@ -58,7 +71,12 @@ export async function listUserDirectory(): Promise<UserDirectoryEntry[]> {
   do {
     const result = await listUsers({ page, limit: DIRECTORY_PAGE_SIZE });
     for (const user of result.data) {
-      entries.push({ id: user.id, name: user.name });
+      entries.push({
+        id: user.id,
+        name: user.name,
+        email: user.email,
+        assignable: user.isActive && can.beWorkOrderAssignee(user.roles),
+      });
     }
     totalPages = result.meta.totalPages;
     page += 1;

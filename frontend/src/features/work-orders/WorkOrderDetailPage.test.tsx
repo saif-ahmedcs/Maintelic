@@ -878,3 +878,214 @@ describe('Work order action permissions', () => {
     expect(await screen.findByRole('alert')).toBeInTheDocument();
   });
 });
+
+describe('Work order assign / reassign', () => {
+  const PICKER_BUTTONS = ['Assign to user', 'Reassign'];
+
+  const DIRECTORY = [
+    { id: 'user-1', name: 'Alice Admin', roles: ['ADMIN'] },
+    { id: 'user-2', name: 'Tom Technician', roles: ['TECHNICIAN'] },
+    { id: 'user-3', name: 'Tina Technician', roles: ['TECHNICIAN'] },
+  ];
+
+  function mockUsers(onRequest?: () => void) {
+    server.use(
+      http.get('/users', () => {
+        onRequest?.();
+        return HttpResponse.json({
+          data: DIRECTORY.map((user) => ({
+            ...user,
+            email: `${user.id}@plant.example`,
+            isActive: true,
+            createdAt: '2026-01-01T00:00:00.000Z',
+          })),
+          meta: {
+            page: 1,
+            limit: 100,
+            total: DIRECTORY.length,
+            totalPages: 1,
+          },
+        });
+      }),
+    );
+  }
+
+  async function loadAs(roles: string[], workOrder: WorkOrder) {
+    mockSession(roles);
+    await signIn({ accessToken: 'token', refreshToken: 'refresh' });
+    mockWorkOrderEndpoints(workOrder);
+    mockUsers();
+    renderPage();
+    await screen.findByText('Replace worn seal');
+  }
+
+  function pickerButtons() {
+    return PICKER_BUTTONS.filter(
+      (name) => screen.queryByRole('button', { name }) !== null,
+    );
+  }
+
+  it.each([
+    ['OPEN', null, 'Assign to user'],
+    ['ASSIGNED', 'user-2', 'Reassign'],
+    ['IN_PROGRESS', 'user-2', 'Reassign'],
+    ['BLOCKED', 'user-2', 'Reassign'],
+    ['IN_PROGRESS', null, 'Assign to user'],
+  ] as const)(
+    'offers an ADMIN the picker on a %s work order assigned to %s',
+    async (status, assignee, label) => {
+      await loadAs(
+        ['ADMIN'],
+        makeWorkOrder({
+          status,
+          assignedToUserId: assignee,
+          blockReason: status === 'BLOCKED' ? 'Waiting on part' : null,
+        }),
+      );
+      expect(pickerButtons()).toEqual([label]);
+    },
+  );
+
+  it('keeps Assign to me alongside the picker on an OPEN work order', async () => {
+    await loadAs(['ADMIN'], makeWorkOrder({ status: 'OPEN' }));
+    expect(
+      screen.getByRole('button', { name: 'Assign to me' }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: 'Assign to user' }),
+    ).toBeInTheDocument();
+  });
+
+  it.each(['COMPLETED', 'CANCELLED'] as const)(
+    'offers no picker on a %s work order',
+    async (status) => {
+      await loadAs(
+        ['ADMIN'],
+        makeWorkOrder({ status, assignedToUserId: 'user-2' }),
+      );
+      expect(pickerButtons()).toEqual([]);
+    },
+  );
+
+  it.each(['SUPERVISOR', 'TECHNICIAN', 'VIEWER'])(
+    'offers a %s no picker',
+    async (role) => {
+      await loadAs(
+        [role],
+        makeWorkOrder({ status: 'ASSIGNED', assignedToUserId: 'user-1' }),
+      );
+      expect(pickerButtons()).toEqual([]);
+    },
+  );
+
+  it('reassigns to the chosen user and shows the new assignee', async () => {
+    mockSession(['ADMIN']);
+    await signIn({ accessToken: 'token', refreshToken: 'refresh' });
+    mockUsers();
+
+    let current = makeWorkOrder({
+      status: 'IN_PROGRESS',
+      assignedToUserId: 'user-2',
+    });
+    let patchBody: unknown;
+    server.use(
+      http.get('/work-orders/wo-1', () => HttpResponse.json(current)),
+      http.get('/assets/asset-1', () => HttpResponse.json(makeAsset())),
+      http.patch('/work-orders/wo-1/assign', async ({ request }) => {
+        patchBody = await request.json();
+        current = {
+          ...current,
+          assignedToUserId: (patchBody as { assignedToUserId: string })
+            .assignedToUserId,
+        };
+        return HttpResponse.json(current);
+      }),
+    );
+
+    const user = userEvent.setup();
+    renderPage();
+    expect(await screen.findByText('Tom Technician')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Reassign' }));
+    const combobox = await screen.findByRole('combobox');
+    await waitFor(() => expect(combobox).toBeEnabled());
+    await user.click(combobox);
+    await user.click(
+      await screen.findByRole('option', { name: 'Tina Technician' }),
+    );
+    await user.click(screen.getByRole('button', { name: 'Save assignee' }));
+
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument(),
+    );
+    expect(patchBody).toEqual({ assignedToUserId: 'user-3' });
+    expect(await screen.findByText('Tina Technician')).toBeInTheDocument();
+    expect(screen.queryByText('Tom Technician')).not.toBeInTheDocument();
+    // Status is untouched by a reassignment.
+    expect(
+      screen.getByRole('button', { name: 'Complete' }),
+    ).toBeInTheDocument();
+  });
+
+  it('shares one users request between the assignee name and the picker', async () => {
+    mockSession(['ADMIN']);
+    await signIn({ accessToken: 'token', refreshToken: 'refresh' });
+    mockWorkOrderEndpoints(
+      makeWorkOrder({ status: 'ASSIGNED', assignedToUserId: 'user-2' }),
+    );
+    let usersRequests = 0;
+    mockUsers(() => {
+      usersRequests += 1;
+    });
+
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByText('Tom Technician');
+
+    await user.click(screen.getByRole('button', { name: 'Reassign' }));
+    const combobox = await screen.findByRole('combobox');
+    await waitFor(() => expect(combobox).toBeEnabled());
+
+    expect(usersRequests).toBe(1);
+  });
+
+  it('still lets a TECHNICIAN assign themselves, sending no assignee id', async () => {
+    mockSession(['TECHNICIAN']);
+    await signIn({ accessToken: 'token', refreshToken: 'refresh' });
+    mockWorkOrderEndpoints(makeWorkOrder({ status: 'OPEN' }));
+    let patchBody: unknown;
+    server.use(
+      http.patch('/work-orders/wo-1/assign', async ({ request }) => {
+        patchBody = await request.json();
+        return HttpResponse.json(
+          makeWorkOrder({ status: 'ASSIGNED', assignedToUserId: 'user-1' }),
+        );
+      }),
+    );
+
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByText('Replace worn seal');
+    await user.click(screen.getByRole('button', { name: 'Assign to me' }));
+
+    await waitFor(() => expect(patchBody).toEqual({}));
+  });
+
+  it('has no axe violations with the assign dialog open (17.1)', async () => {
+    mockSession(['ADMIN']);
+    await signIn({ accessToken: 'token', refreshToken: 'refresh' });
+    mockWorkOrderEndpoints(
+      makeWorkOrder({ status: 'ASSIGNED', assignedToUserId: 'user-2' }),
+    );
+    mockUsers();
+    const { container } = renderPage();
+    await screen.findByText('Replace worn seal');
+
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Reassign' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(container).toContainElement(dialog);
+
+    expect(await axe(container)).toHaveNoViolations();
+  });
+});

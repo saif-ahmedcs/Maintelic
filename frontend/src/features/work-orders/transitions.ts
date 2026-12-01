@@ -51,3 +51,21 @@ export function canPerformAction(
   }
   return actor.id !== undefined && assignedToUserId === actor.id;
 }
+
+const REASSIGNABLE_STATUSES: WorkOrderStatus[] = [
+  'OPEN',
+  'ASSIGNED',
+  'IN_PROGRESS',
+  'BLOCKED',
+];
+
+export function canPickAssignee(
+  actor: WorkOrderActor,
+  workOrder: Pick<WorkOrder, 'status'>,
+): boolean {
+  return (
+    can.actOnAnyWorkOrder(actor.roles) &&
+    can.manageUsers(actor.roles) &&
+    REASSIGNABLE_STATUSES.includes(workOrder.status)
+  );
+}

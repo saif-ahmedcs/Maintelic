@@ -19,7 +19,7 @@ import { useSession } from '../../lib/auth/session';
 import { formatDateTime } from '../../lib/format';
 import { getAsset } from '../assets/api';
 import { getSparePart } from '../spare-parts/api';
-import { listUserDirectory } from '../users/api';
+import { useUserDirectory } from '../users/useUserDirectory';
 import {
   assignWorkOrder,
   blockWorkOrder,
@@ -28,10 +28,12 @@ import {
   startWorkOrder,
   type WorkOrderPart,
 } from './api';
+import { AssignWorkOrderDialog } from './AssignWorkOrderDialog';
 import { CompleteWorkOrderDialog } from './CompleteWorkOrderDialog';
 import {
   actionLabel,
   canPerformAction,
+  canPickAssignee,
   nextActions,
   type WorkOrderAction,
 } from './transitions';
@@ -91,13 +93,8 @@ function AssigneeName({ userId }: { userId: string }) {
   const isSelf = sessionUser?.id === userId;
   const canLookUp = !isSelf && can.manageUsers(sessionUser?.roles ?? []);
 
-  const { data, isLoading } = useQuery({
-    queryKey: ['users', 'list', 'assignee-directory'],
-    queryFn: listUserDirectory,
-    enabled: canLookUp,
-    staleTime: 5 * 60_000,
-    select: (directory) => directory.find((entry) => entry.id === userId),
-  });
+  const { data: directory, isLoading } = useUserDirectory(canLookUp);
+  const data = directory?.find((entry) => entry.id === userId);
 
   if (isSelf) {
     return <>{sessionUser?.name?.trim() || 'You'}</>;
@@ -129,6 +126,7 @@ export default function WorkOrderDetailPage() {
   const [confirmingCancel, setConfirmingCancel] = useState(false);
   const [confirmingBlock, setConfirmingBlock] = useState(false);
   const [completing, setCompleting] = useState(false);
+  const [assigning, setAssigning] = useState(false);
   const [blockReason, setBlockReason] = useState('');
   const [blockReasonError, setBlockReasonError] = useState<string | null>(null);
   const blockReasonRef = useRef<HTMLTextAreaElement>(null);
@@ -314,6 +312,7 @@ export default function WorkOrderDetailPage() {
   const actions = nextActions[workOrder.status].filter((action) =>
     canPerformAction(action, { id: user?.id, roles }, workOrder),
   );
+  const showAssignPicker = canPickAssignee({ id: user?.id, roles }, workOrder);
   const parts = workOrder.parts;
   const timelineEntries = TIMELINE_FIELDS.filter(
     (field) => workOrder[field.key],
@@ -385,7 +384,7 @@ export default function WorkOrderDetailPage() {
           </div>
         </div>
 
-        {actions.length > 0 && (
+        {(actions.length > 0 || showAssignPicker) && (
           <div className="flex flex-wrap items-center gap-3">
             {actions.map((action) => (
               <Button
@@ -401,6 +400,11 @@ export default function WorkOrderDetailPage() {
                 {actionLabel[action]}
               </Button>
             ))}
+            {showAssignPicker && (
+              <Button variant="ghost" onClick={() => setAssigning(true)}>
+                {workOrder.assignedToUserId ? 'Reassign' : 'Assign to user'}
+              </Button>
+            )}
           </div>
         )}
 
@@ -468,6 +472,22 @@ export default function WorkOrderDetailPage() {
           ))}
         </Surface>
       </div>
+
+      <AssignWorkOrderDialog
+        open={assigning}
+        workOrderId={workOrder.id}
+        currentAssigneeId={workOrder.assignedToUserId}
+        onClose={() => setAssigning(false)}
+        onAssigned={() => {
+          setActionError(null);
+          invalidateAfterTransition();
+        }}
+        onConflict={() => {
+          void queryClient.invalidateQueries({
+            queryKey: ['work-orders', 'detail', id],
+          });
+        }}
+      />
 
       <CompleteWorkOrderDialog
         open={completing}

@@ -4,6 +4,7 @@ import type { WorkOrderStatus } from './api';
 import {
   actionTargetStatus,
   canPerformAction,
+  canPickAssignee,
   nextActions,
   type WorkOrderAction,
   type WorkOrderActor,
@@ -175,5 +176,40 @@ describe('canPerformAction', () => {
         canPerformAction('assign', actor('VIEWER'), assignedTo(null)),
       ).toBe(false);
     });
+  });
+});
+
+describe('canPickAssignee', () => {
+  const actor = (...roles: Role[]): WorkOrderActor => ({
+    id: 'user-me',
+    roles,
+  });
+
+  it.each(['OPEN', 'ASSIGNED', 'IN_PROGRESS', 'BLOCKED'] as WorkOrderStatus[])(
+    'allows an ADMIN to assign or reassign a %s work order',
+    (status) => {
+      expect(canPickAssignee(actor('ADMIN'), { status })).toBe(true);
+    },
+  );
+
+  it.each(['COMPLETED', 'CANCELLED'] as WorkOrderStatus[])(
+    'offers nothing on a %s work order',
+    (status) => {
+      expect(canPickAssignee(actor('ADMIN'), { status })).toBe(false);
+    },
+  );
+
+  it.each(['TECHNICIAN', 'VIEWER'] as Role[])('denies a %s', (role) => {
+    expect(canPickAssignee(actor(role), { status: 'ASSIGNED' })).toBe(false);
+  });
+
+  it('denies a SUPERVISOR for now: the user list the picker needs is ADMIN-only', () => {
+    expect(canPickAssignee(actor('SUPERVISOR'), { status: 'ASSIGNED' })).toBe(
+      false,
+    );
+  });
+
+  it('denies a user with no roles', () => {
+    expect(canPickAssignee(actor(), { status: 'ASSIGNED' })).toBe(false);
   });
 });
