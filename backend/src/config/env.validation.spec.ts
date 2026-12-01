@@ -1,7 +1,16 @@
+import { readFileSync } from 'fs';
+import { resolve } from 'path';
+import { parse } from 'dotenv';
 import {
   envValidationSchema,
   KNOWN_INSECURE_JWT_SECRETS,
 } from './env.validation';
+import {
+  AUTH_LOGIN_THROTTLE,
+  AUTH_REFRESH_THROTTLE,
+} from '../auth/auth-rate-limit';
+import { CLIENT_ERROR_THROTTLE } from '../client-errors/client-errors-rate-limit';
+import { defaultThrottleLimit } from '../common/throttler/default-throttle';
 
 const baseEnv = {
   POSTGRES_HOST: 'localhost',
@@ -188,6 +197,89 @@ describe('envValidationSchema — admin seed variables', () => {
       ...baseEnv,
       DEFAULT_ADMIN_EMAIL: '',
       DEFAULT_ADMIN_PASSWORD: '',
+    });
+    expect(error).toBeUndefined();
+  });
+});
+
+describe('envValidationSchema — rate-limit variables', () => {
+  // Each variable paired with the runtime reader that supplies its default
+  // when the value is unset or blank.
+  const rateLimits = [
+    ['AUTH_LOGIN_RATE_LIMIT', () => AUTH_LOGIN_THROTTLE.limit(), 5],
+    ['AUTH_REFRESH_RATE_LIMIT', () => AUTH_REFRESH_THROTTLE.limit(), 10],
+    ['CLIENT_ERROR_RATE_LIMIT', () => CLIENT_ERROR_THROTTLE.limit(), 20],
+    ['DEFAULT_RATE_LIMIT', () => defaultThrottleLimit(), 60],
+  ] as const;
+  const names = rateLimits.map(([name]) => name);
+
+  describe.each(rateLimits)('%s', (name, readLimit, productionDefault) => {
+    const saved = process.env[name];
+    afterEach(() => {
+      if (saved === undefined) delete process.env[name];
+      else process.env[name] = saved;
+    });
+
+    it('is optional: unset passes validation and stays unset', () => {
+      const { error, value } = envValidationSchema.validate(baseEnv);
+      expect(error).toBeUndefined();
+      expect(value[name]).toBeUndefined();
+    });
+
+    it('accepts a blank value (an unset line copied from .env.example) and leaves it blank', () => {
+      const { error, value } = envValidationSchema.validate({
+        ...baseEnv,
+        [name]: '',
+      });
+      expect(error).toBeUndefined();
+      expect(value[name]).toBe('');
+    });
+
+    it('treats blank and unset identically at runtime: both give the production default', () => {
+      delete process.env[name];
+      expect(readLimit()).toBe(productionDefault);
+      process.env[name] = '';
+      expect(readLimit()).toBe(productionDefault);
+    });
+
+    it('still accepts an explicit positive integer, converted to a number, and the runtime uses it', () => {
+      const { error, value } = envValidationSchema.validate({
+        ...baseEnv,
+        [name]: '1000',
+      });
+      expect(error).toBeUndefined();
+      expect(value[name]).toBe(1000);
+      process.env[name] = '1000';
+      expect(readLimit()).toBe(1000);
+    });
+
+    it.each(['abc', '0', '-1', '1.5', ' ', '5x'])(
+      'still rejects the non-empty invalid value %p',
+      (bad) => {
+        const { error } = envValidationSchema.validate({
+          ...baseEnv,
+          [name]: bad,
+        });
+        expect(error).toBeDefined();
+        expect(error?.message).toContain(name);
+      },
+    );
+  });
+
+  it('accepts every rate-limit line exactly as written in .env.example', () => {
+    const example = parse(
+      readFileSync(resolve(__dirname, '../../../.env.example')),
+    );
+    const fromExample = Object.fromEntries(
+      names
+        .filter((name) => name in example)
+        .map((name) => [name, example[name]]),
+    );
+    // Guard against the check silently covering nothing.
+    expect(Object.keys(fromExample).length).toBeGreaterThan(0);
+    const { error } = envValidationSchema.validate({
+      ...baseEnv,
+      ...fromExample,
     });
     expect(error).toBeUndefined();
   });
