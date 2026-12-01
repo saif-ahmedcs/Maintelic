@@ -1,4 +1,5 @@
-import type { WorkOrderStatus } from './api';
+import { can, type Role } from '../../lib/auth/roles';
+import type { WorkOrder, WorkOrderStatus } from './api';
 
 export type WorkOrderAction =
   'assign' | 'start' | 'complete' | 'block' | 'cancel';
@@ -29,3 +30,24 @@ export const actionLabel: Record<WorkOrderAction, string> = {
   block: 'Block work order',
   cancel: 'Cancel work order',
 };
+
+export interface WorkOrderActor {
+  id: string | undefined;
+  roles: Role[];
+}
+
+export function canPerformAction(
+  action: WorkOrderAction,
+  actor: WorkOrderActor,
+  workOrder: Pick<WorkOrder, 'assignedToUserId'>,
+): boolean {
+  if (action === 'cancel') return can.cancelWorkOrder(actor.roles);
+  if (!can.transitionWorkOrder(actor.roles)) return false;
+  if (can.actOnAnyWorkOrder(actor.roles)) return true;
+
+  const { assignedToUserId } = workOrder;
+  if (action === 'assign') {
+    return assignedToUserId === null || assignedToUserId === actor.id;
+  }
+  return actor.id !== undefined && assignedToUserId === actor.id;
+}

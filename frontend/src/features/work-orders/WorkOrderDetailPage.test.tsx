@@ -525,3 +525,356 @@ describe('Complete work order with parts (BL-02)', () => {
     expect(await screen.findByText('Total cost: 25.00')).toBeInTheDocument();
   });
 });
+
+describe('Work order assignee', () => {
+  function mockSessionAs(roles: string[], name?: string | null) {
+    server.use(
+      http.get('/auth/me', () =>
+        HttpResponse.json({
+          id: 'user-1',
+          email: 'me@plant.example',
+          roles,
+          ...(name === undefined ? {} : { name }),
+        }),
+      ),
+    );
+  }
+
+  function mockUsers(
+    users: { id: string; name: string | null }[],
+    onRequest?: (url: URL) => void,
+  ) {
+    server.use(
+      http.get('/users', ({ request }) => {
+        const url = new URL(request.url);
+        onRequest?.(url);
+        const page = Number(url.searchParams.get('page') ?? '1');
+        const limit = Number(url.searchParams.get('limit') ?? '20');
+        const slice = users.slice((page - 1) * limit, page * limit);
+        return HttpResponse.json({
+          data: slice.map((user) => ({
+            ...user,
+            email: `${user.id}@plant.example`,
+            isActive: true,
+            roles: ['TECHNICIAN'],
+            createdAt: '2026-01-01T00:00:00.000Z',
+          })),
+          meta: {
+            page,
+            limit,
+            total: users.length,
+            totalPages: Math.max(1, Math.ceil(users.length / limit)),
+          },
+        });
+      }),
+    );
+  }
+
+  async function loadPage(
+    roles: string[],
+    workOrder: WorkOrder,
+    name?: string | null,
+  ) {
+    mockSessionAs(roles, name);
+    await signIn({ accessToken: 'token', refreshToken: 'refresh' });
+    mockWorkOrderEndpoints(workOrder);
+    renderPage();
+    await screen.findByText('Replace worn seal');
+  }
+
+  it('shows "Unassigned" and makes no user request when nobody is assigned', async () => {
+    let usersRequested = false;
+    mockUsers([], () => {
+      usersRequested = true;
+    });
+    await loadPage(['ADMIN'], makeWorkOrder({ assignedToUserId: null }));
+
+    expect(screen.getByText('Assignee:')).toBeInTheDocument();
+    expect(screen.getByText('Unassigned')).toBeInTheDocument();
+    expect(usersRequested).toBe(false);
+  });
+
+  it('shows the signed-in user’s own name from the session without a user request', async () => {
+    let usersRequested = false;
+    mockUsers([], () => {
+      usersRequested = true;
+    });
+    await loadPage(
+      ['ADMIN'],
+      makeWorkOrder({ status: 'ASSIGNED', assignedToUserId: 'user-1' }),
+      'Alice Admin',
+    );
+
+    expect(screen.getByText('Alice Admin')).toBeInTheDocument();
+    expect(usersRequested).toBe(false);
+  });
+
+  it('falls back to "You" when the signed-in assignee has no name', async () => {
+    await loadPage(
+      ['TECHNICIAN'],
+      makeWorkOrder({ status: 'ASSIGNED', assignedToUserId: 'user-1' }),
+      null,
+    );
+
+    expect(screen.getByText('You')).toBeInTheDocument();
+  });
+
+  it('lets an ADMIN see another user’s name via the users list, requested once', async () => {
+    const requests: URL[] = [];
+    mockUsers(
+      [
+        { id: 'user-1', name: 'Alice Admin' },
+        { id: 'user-2', name: 'Tom Technician' },
+      ],
+      (url) => requests.push(url),
+    );
+    await loadPage(
+      ['ADMIN'],
+      makeWorkOrder({ status: 'ASSIGNED', assignedToUserId: 'user-2' }),
+    );
+
+    expect(await screen.findByText('Tom Technician')).toBeInTheDocument();
+    expect(requests).toHaveLength(1);
+    expect(screen.queryByText('user-2@plant.example')).not.toBeInTheDocument();
+  });
+
+  it('finds the assignee on a later page of the users list', async () => {
+    const users = Array.from({ length: 120 }, (_, i) => ({
+      id: `u-${i}`,
+      name: `User ${i}`,
+    }));
+    const pages: string[] = [];
+    mockUsers(users, (url) => pages.push(url.searchParams.get('page') ?? ''));
+    await loadPage(
+      ['ADMIN'],
+      makeWorkOrder({ status: 'ASSIGNED', assignedToUserId: 'u-110' }),
+    );
+
+    expect(await screen.findByText('User 110')).toBeInTheDocument();
+    expect(pages).toEqual(['1', '2']);
+  });
+
+  it('shows "Unnamed user" for an assignee with no name', async () => {
+    mockUsers([{ id: 'user-2', name: null }]);
+    await loadPage(
+      ['ADMIN'],
+      makeWorkOrder({ status: 'ASSIGNED', assignedToUserId: 'user-2' }),
+    );
+
+    expect(await screen.findByText('Unnamed user')).toBeInTheDocument();
+  });
+
+  it('shows "Name unavailable" when an ADMIN’s lookup does not contain the assignee', async () => {
+    mockUsers([{ id: 'user-9', name: 'Someone Else' }]);
+    await loadPage(
+      ['ADMIN'],
+      makeWorkOrder({ status: 'ASSIGNED', assignedToUserId: 'user-2' }),
+    );
+
+    expect(await screen.findByText('Name unavailable')).toBeInTheDocument();
+  });
+
+  it('shows "Name unavailable" when the users list fails to load', async () => {
+    server.use(
+      http.get('/users', () => HttpResponse.json({}, { status: 500 })),
+    );
+    await loadPage(
+      ['ADMIN'],
+      makeWorkOrder({ status: 'ASSIGNED', assignedToUserId: 'user-2' }),
+    );
+
+    expect(await screen.findByText('Name unavailable')).toBeInTheDocument();
+  });
+
+  it.each(['SUPERVISOR', 'TECHNICIAN', 'VIEWER'])(
+    'does not call the ADMIN-only users API for a %s and shows a fallback',
+    async (role) => {
+      let usersRequested = false;
+      mockUsers([{ id: 'user-2', name: 'Tom Technician' }], () => {
+        usersRequested = true;
+      });
+      await loadPage(
+        [role],
+        makeWorkOrder({ status: 'ASSIGNED', assignedToUserId: 'user-2' }),
+      );
+
+      expect(screen.getByText('Name unavailable')).toBeInTheDocument();
+      expect(screen.queryByText('Tom Technician')).not.toBeInTheDocument();
+      expect(usersRequested).toBe(false);
+    },
+  );
+
+  it('has no axe violations with an assignee shown (17.1)', async () => {
+    mockUsers([{ id: 'user-2', name: 'Tom Technician' }]);
+    mockSessionAs(['ADMIN']);
+    await signIn({ accessToken: 'token', refreshToken: 'refresh' });
+    mockWorkOrderEndpoints(
+      makeWorkOrder({ status: 'ASSIGNED', assignedToUserId: 'user-2' }),
+    );
+    const { container } = renderPage();
+    await screen.findByText('Tom Technician');
+
+    expect(await axe(container)).toHaveNoViolations();
+  });
+});
+
+describe('Work order action permissions', () => {
+  const ME = 'user-1';
+
+  async function loadAs(roles: string[], workOrder: WorkOrder) {
+    // mockSession signs in as id "user-1".
+    mockSession(roles);
+    await signIn({ accessToken: 'token', refreshToken: 'refresh' });
+    mockWorkOrderEndpoints(workOrder);
+    renderPage();
+    await screen.findByText('Replace worn seal');
+  }
+
+  function actionNames(): string[] {
+    const names = [
+      'Assign to me',
+      'Start work',
+      'Complete',
+      'Block work order',
+      'Cancel work order',
+    ];
+    return names.filter(
+      (name) => screen.queryByRole('button', { name }) !== null,
+    );
+  }
+
+  it('offers the assigned TECHNICIAN Start work but not Cancel', async () => {
+    await loadAs(
+      ['TECHNICIAN'],
+      makeWorkOrder({ status: 'ASSIGNED', assignedToUserId: ME }),
+    );
+    expect(actionNames()).toEqual(['Start work']);
+  });
+
+  it('offers a TECHNICIAN no action on a work order assigned to someone else', async () => {
+    await loadAs(
+      ['TECHNICIAN'],
+      makeWorkOrder({ status: 'ASSIGNED', assignedToUserId: 'someone-else' }),
+    );
+    expect(actionNames()).toEqual([]);
+  });
+
+  it('offers the assigned TECHNICIAN Complete and Block while IN_PROGRESS', async () => {
+    await loadAs(
+      ['TECHNICIAN'],
+      makeWorkOrder({ status: 'IN_PROGRESS', assignedToUserId: ME }),
+    );
+    expect(actionNames()).toEqual(['Complete', 'Block work order']);
+  });
+
+  it('offers a non-assignee TECHNICIAN nothing while IN_PROGRESS', async () => {
+    await loadAs(
+      ['TECHNICIAN'],
+      makeWorkOrder({
+        status: 'IN_PROGRESS',
+        assignedToUserId: 'someone-else',
+      }),
+    );
+    expect(actionNames()).toEqual([]);
+  });
+
+  it('offers a TECHNICIAN nothing on an unassigned IN_PROGRESS work order', async () => {
+    await loadAs(
+      ['TECHNICIAN'],
+      makeWorkOrder({ status: 'IN_PROGRESS', assignedToUserId: null }),
+    );
+    expect(actionNames()).toEqual([]);
+  });
+
+  it('offers a SUPERVISOR every action on an unassigned IN_PROGRESS work order', async () => {
+    await loadAs(
+      ['SUPERVISOR'],
+      makeWorkOrder({ status: 'IN_PROGRESS', assignedToUserId: null }),
+    );
+    expect(actionNames()).toEqual([
+      'Complete',
+      'Block work order',
+      'Cancel work order',
+    ]);
+  });
+
+  it('offers a SUPERVISOR Start work and Cancel on an order assigned to someone else', async () => {
+    await loadAs(
+      ['SUPERVISOR'],
+      makeWorkOrder({ status: 'ASSIGNED', assignedToUserId: 'someone-else' }),
+    );
+    expect(actionNames()).toEqual(['Start work', 'Cancel work order']);
+  });
+
+  it('offers an ADMIN Start work on an unassigned BLOCKED work order', async () => {
+    await loadAs(
+      ['ADMIN'],
+      makeWorkOrder({
+        status: 'BLOCKED',
+        assignedToUserId: null,
+        blockReason: 'Waiting on part',
+      }),
+    );
+    expect(actionNames()).toEqual(['Start work', 'Cancel work order']);
+  });
+
+  it('offers a non-assignee TECHNICIAN nothing on a BLOCKED work order', async () => {
+    await loadAs(
+      ['TECHNICIAN'],
+      makeWorkOrder({
+        status: 'BLOCKED',
+        assignedToUserId: 'someone-else',
+        blockReason: 'Waiting on part',
+      }),
+    );
+    expect(actionNames()).toEqual([]);
+  });
+
+  it('offers a TECHNICIAN Assign to me on an unassigned OPEN work order', async () => {
+    await loadAs(['TECHNICIAN'], makeWorkOrder({ status: 'OPEN' }));
+    expect(actionNames()).toEqual(['Assign to me']);
+  });
+
+  it('offers a TECHNICIAN no Assign to me on an OPEN work order held by someone else', async () => {
+    await loadAs(
+      ['TECHNICIAN'],
+      makeWorkOrder({ status: 'OPEN', assignedToUserId: 'someone-else' }),
+    );
+    expect(actionNames()).toEqual([]);
+  });
+
+  it('offers a VIEWER no action even as the assignee', async () => {
+    await loadAs(
+      ['VIEWER'],
+      makeWorkOrder({ status: 'ASSIGNED', assignedToUserId: ME }),
+    );
+    expect(actionNames()).toEqual([]);
+  });
+
+  it('still shows the backend’s rejection if an offered action is refused', async () => {
+    mockSession(['TECHNICIAN']);
+    await signIn({ accessToken: 'token', refreshToken: 'refresh' });
+    mockWorkOrderEndpoints(
+      makeWorkOrder({ status: 'ASSIGNED', assignedToUserId: ME }),
+    );
+    server.use(
+      http.patch('/work-orders/wo-1/start', () =>
+        HttpResponse.json(
+          {
+            message:
+              'Only the assigned technician, a supervisor, or an admin can start this work order',
+            path: '/work-orders/wo-1/start',
+          },
+          { status: 403 },
+        ),
+      ),
+    );
+
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByText('Replace worn seal');
+    await user.click(screen.getByRole('button', { name: 'Start work' }));
+
+    expect(await screen.findByRole('alert')).toBeInTheDocument();
+  });
+});

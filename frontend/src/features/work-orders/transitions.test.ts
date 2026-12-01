@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest';
+import type { Role } from '../../lib/auth/roles';
 import type { WorkOrderStatus } from './api';
-import { actionTargetStatus, nextActions } from './transitions';
+import {
+  actionTargetStatus,
+  canPerformAction,
+  nextActions,
+  type WorkOrderAction,
+  type WorkOrderActor,
+} from './transitions';
 
 const BACKEND_ALLOWED_TRANSITIONS: Record<WorkOrderStatus, WorkOrderStatus[]> =
   {
@@ -40,5 +47,133 @@ describe('nextActions', () => {
         expect(nextActions[status]).not.toContain('block');
       }
     }
+  });
+});
+
+describe('canPerformAction', () => {
+  const ME = 'user-me';
+  const OTHER = 'user-other';
+
+  const actor = (...roles: Role[]): WorkOrderActor => ({ id: ME, roles });
+  const assignedTo = (assignedToUserId: string | null) => ({
+    assignedToUserId,
+  });
+
+  describe.each(['start', 'block', 'complete'] as WorkOrderAction[])(
+    '%s (assignee or ADMIN/SUPERVISOR)',
+    (action) => {
+      it('allows the assigned TECHNICIAN', () => {
+        expect(
+          canPerformAction(action, actor('TECHNICIAN'), assignedTo(ME)),
+        ).toBe(true);
+      });
+
+      it('denies a TECHNICIAN when it is assigned to someone else', () => {
+        expect(
+          canPerformAction(action, actor('TECHNICIAN'), assignedTo(OTHER)),
+        ).toBe(false);
+      });
+
+      it('denies a TECHNICIAN when it is unassigned', () => {
+        expect(
+          canPerformAction(action, actor('TECHNICIAN'), assignedTo(null)),
+        ).toBe(false);
+      });
+
+      it.each(['ADMIN', 'SUPERVISOR'] as Role[])(
+        'allows %s whoever the assignee is, including nobody',
+        (role) => {
+          for (const assignee of [ME, OTHER, null]) {
+            expect(
+              canPerformAction(action, actor(role), assignedTo(assignee)),
+            ).toBe(true);
+          }
+        },
+      );
+
+      it('denies a VIEWER even when they are the assignee', () => {
+        expect(canPerformAction(action, actor('VIEWER'), assignedTo(ME))).toBe(
+          false,
+        );
+      });
+
+      it('denies a user with no roles', () => {
+        expect(canPerformAction(action, actor(), assignedTo(ME))).toBe(false);
+      });
+
+      it('denies a signed-in user whose id is unknown, even on an unassigned order', () => {
+        expect(
+          canPerformAction(
+            action,
+            { id: undefined, roles: ['TECHNICIAN'] },
+            assignedTo(null),
+          ),
+        ).toBe(false);
+      });
+
+      it('treats a user holding TECHNICIAN and SUPERVISOR as privileged', () => {
+        expect(
+          canPerformAction(
+            action,
+            actor('TECHNICIAN', 'SUPERVISOR'),
+            assignedTo(OTHER),
+          ),
+        ).toBe(true);
+      });
+    },
+  );
+
+  describe('cancel (ADMIN/SUPERVISOR only, assignee irrelevant)', () => {
+    it.each(['ADMIN', 'SUPERVISOR'] as Role[])('allows %s', (role) => {
+      for (const assignee of [ME, OTHER, null]) {
+        expect(
+          canPerformAction('cancel', actor(role), assignedTo(assignee)),
+        ).toBe(true);
+      }
+    });
+
+    it.each(['TECHNICIAN', 'VIEWER'] as Role[])(
+      'denies %s even as the assignee',
+      (role) => {
+        expect(canPerformAction('cancel', actor(role), assignedTo(ME))).toBe(
+          false,
+        );
+      },
+    );
+  });
+
+  describe('assign (to self)', () => {
+    it('allows a TECHNICIAN on an unassigned work order', () => {
+      expect(
+        canPerformAction('assign', actor('TECHNICIAN'), assignedTo(null)),
+      ).toBe(true);
+    });
+
+    it('allows a TECHNICIAN when it is already assigned to them', () => {
+      expect(
+        canPerformAction('assign', actor('TECHNICIAN'), assignedTo(ME)),
+      ).toBe(true);
+    });
+
+    it('denies a TECHNICIAN when it is held by someone else', () => {
+      expect(
+        canPerformAction('assign', actor('TECHNICIAN'), assignedTo(OTHER)),
+      ).toBe(false);
+    });
+
+    it.each(['ADMIN', 'SUPERVISOR'] as Role[])(
+      'allows %s even when it is held by someone else',
+      (role) => {
+        expect(canPerformAction('assign', actor(role), assignedTo(OTHER))).toBe(
+          true,
+        );
+      },
+    );
+
+    it('denies a VIEWER', () => {
+      expect(
+        canPerformAction('assign', actor('VIEWER'), assignedTo(null)),
+      ).toBe(false);
+    });
   });
 });

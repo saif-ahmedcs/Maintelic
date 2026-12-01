@@ -14,11 +14,12 @@ import { StatusTag } from '../../design/StatusTag';
 import { Surface } from '../../design/Surface';
 import { Table, type TableColumn } from '../../design/Table';
 import { ApiError, toUserMessage } from '../../lib/api/errors';
-import { can, type Role } from '../../lib/auth/roles';
+import { can } from '../../lib/auth/roles';
 import { useSession } from '../../lib/auth/session';
 import { formatDateTime } from '../../lib/format';
 import { getAsset } from '../assets/api';
 import { getSparePart } from '../spare-parts/api';
+import { listUserDirectory } from '../users/api';
 import {
   assignWorkOrder,
   blockWorkOrder,
@@ -28,7 +29,12 @@ import {
   type WorkOrderPart,
 } from './api';
 import { CompleteWorkOrderDialog } from './CompleteWorkOrderDialog';
-import { actionLabel, nextActions, type WorkOrderAction } from './transitions';
+import {
+  actionLabel,
+  canPerformAction,
+  nextActions,
+  type WorkOrderAction,
+} from './transitions';
 
 const blockReasonSchema = z
   .string()
@@ -48,11 +54,6 @@ function errorMessage(error: unknown): string {
   return error instanceof ApiError
     ? toUserMessage(error).message
     : 'Could not load this right now.';
-}
-
-function canPerform(action: WorkOrderAction, roles: Role[]): boolean {
-  if (action === 'cancel') return can.cancelWorkOrder(roles);
-  return can.transitionWorkOrder(roles);
 }
 
 const TIMELINE_FIELDS: {
@@ -83,6 +84,37 @@ function SparePartNameCell({ sparePartId }: { sparePartId: string }) {
   }
 
   return <>{data?.name ?? '—'}</>;
+}
+
+function AssigneeName({ userId }: { userId: string }) {
+  const { user: sessionUser } = useSession();
+  const isSelf = sessionUser?.id === userId;
+  const canLookUp = !isSelf && can.manageUsers(sessionUser?.roles ?? []);
+
+  const { data, isLoading } = useQuery({
+    queryKey: ['users', 'list', 'assignee-directory'],
+    queryFn: listUserDirectory,
+    enabled: canLookUp,
+    staleTime: 5 * 60_000,
+    select: (directory) => directory.find((entry) => entry.id === userId),
+  });
+
+  if (isSelf) {
+    return <>{sessionUser?.name?.trim() || 'You'}</>;
+  }
+
+  if (isLoading) {
+    return (
+      <span
+        className="inline-block h-4 w-20 animate-pulse rounded-small bg-surface-abyss align-middle"
+        role="status"
+        aria-label="Loading assignee"
+      />
+    );
+  }
+
+  if (!data) return <>Name unavailable</>;
+  return <>{data.name?.trim() || 'Unnamed user'}</>;
 }
 
 export default function WorkOrderDetailPage() {
@@ -280,7 +312,7 @@ export default function WorkOrderDetailPage() {
 
   const reference = workOrderReference(workOrder.id);
   const actions = nextActions[workOrder.status].filter((action) =>
-    canPerform(action, roles),
+    canPerformAction(action, { id: user?.id, roles }, workOrder),
   );
   const parts = workOrder.parts;
   const timelineEntries = TIMELINE_FIELDS.filter(
@@ -330,6 +362,16 @@ export default function WorkOrderDetailPage() {
             </h1>
             <p className="font-display text-meta font-normal text-text-silver">
               {toTitleCase(workOrder.priority)} priority
+            </p>
+            <p className="font-display text-meta font-normal text-text-silver">
+              Assignee:{' '}
+              <span className="text-text-platinum">
+                {workOrder.assignedToUserId ? (
+                  <AssigneeName userId={workOrder.assignedToUserId} />
+                ) : (
+                  'Unassigned'
+                )}
+              </span>
             </p>
             <p className="font-display text-body font-normal text-text-silver">
               {workOrder.description}

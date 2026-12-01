@@ -26,6 +26,9 @@ export const can = {
     hasAny(roles, ['ADMIN', 'SUPERVISOR', 'TECHNICIAN']),
   // PATCH /work-orders/:id/cancel
   cancelWorkOrder: (roles: Role[]) => hasAny(roles, ['ADMIN', 'SUPERVISOR']),
+  // WorkOrdersService.isPrivileged: may start/block/complete a work order
+  // without being its assignee, and may assign it to or take it from others
+  actOnAnyWorkOrder: (roles: Role[]) => hasAny(roles, ['ADMIN', 'SUPERVISOR']),
   // POST/PATCH/DELETE /spare-parts
   manageSpareParts: (roles: Role[]) => hasAny(roles, ['ADMIN', 'SUPERVISOR']),
   // POST /spare-parts/:id/restock, /adjust

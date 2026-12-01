@@ -43,6 +43,29 @@ export async function listUsers(params: ListUsersParams = {}) {
   return paginated(userSchema).parse(data);
 }
 
+export interface UserDirectoryEntry {
+  id: string;
+  name: string | null;
+}
+
+const DIRECTORY_PAGE_SIZE = 100;
+
+/* GET /users (ADMIN) */
+export async function listUserDirectory(): Promise<UserDirectoryEntry[]> {
+  const entries: UserDirectoryEntry[] = [];
+  let page = 1;
+  let totalPages = 1;
+  do {
+    const result = await listUsers({ page, limit: DIRECTORY_PAGE_SIZE });
+    for (const user of result.data) {
+      entries.push({ id: user.id, name: user.name });
+    }
+    totalPages = result.meta.totalPages;
+    page += 1;
+  } while (page <= totalPages);
+  return entries;
+}
+
 export interface CreateUserInput {
   email: string;
   name: string;
