@@ -4,7 +4,8 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { EntityManager, In, Repository } from 'typeorm';
+import { DataSource, EntityManager, In, Repository } from 'typeorm';
+import { AuditService } from '../audit/audit.service';
 import { RequestUser } from '../auth/interfaces/request-user.interface';
 import { paginate, PaginatedResult } from '../common/pagination/paginate';
 import { NotificationQueryDto } from './dto/notification-query.dto';
@@ -33,7 +34,25 @@ export class NotificationsService {
   constructor(
     @InjectRepository(Notification)
     private readonly notificationRepo: Repository<Notification>,
+    private readonly dataSource: DataSource,
+    private readonly auditService: AuditService,
   ) {}
+
+  private async lockNotification(
+    manager: EntityManager,
+    id: string,
+  ): Promise<Notification> {
+    const notification = await manager
+      .createQueryBuilder(Notification, 'notification')
+      .setLock('pessimistic_write')
+      .where('notification.id = :id', { id })
+      .getOne();
+
+    if (!notification) {
+      throw new NotFoundException(`Notification ${id} not found`);
+    }
+    return notification;
+  }
 
   async record(
     manager: EntityManager,
@@ -115,33 +134,61 @@ export class NotificationsService {
     });
   }
 
-  async acknowledge(id: string): Promise<Notification> {
-    const notification = await this.notificationRepo.findOneBy({ id });
-    if (!notification) {
-      throw new NotFoundException(`Notification ${id} not found`);
-    }
-    if (notification.status === NotificationStatus.RESOLVED) {
-      throw new ConflictException(
-        'Cannot acknowledge a notification that is already resolved',
-      );
-    }
+  async acknowledge(id: string, actor: RequestUser): Promise<Notification> {
+    return this.dataSource.transaction(async (manager) => {
+      const notification = await this.lockNotification(manager, id);
+      if (notification.status === NotificationStatus.RESOLVED) {
+        throw new ConflictException(
+          'Cannot acknowledge a notification that is already resolved',
+        );
+      }
 
-    notification.status = NotificationStatus.ACKNOWLEDGED;
-    return this.notificationRepo.save(notification);
+      const before = { status: notification.status };
+      notification.status = NotificationStatus.ACKNOWLEDGED;
+      const saved = await manager.save(notification);
+
+      await this.auditService.record(manager, {
+        actorUserId: actor.id,
+        entityType: 'Notification',
+        entityId: saved.id,
+        action: 'ACKNOWLEDGE',
+        before,
+        after: { status: saved.status },
+        source: 'manual',
+      });
+
+      return saved;
+    });
   }
 
   async resolve(id: string, actor: RequestUser): Promise<Notification> {
-    const notification = await this.notificationRepo.findOneBy({ id });
-    if (!notification) {
-      throw new NotFoundException(`Notification ${id} not found`);
-    }
-    if (notification.status === NotificationStatus.RESOLVED) {
-      throw new ConflictException('Notification is already resolved');
-    }
+    return this.dataSource.transaction(async (manager) => {
+      const notification = await this.lockNotification(manager, id);
+      if (notification.status === NotificationStatus.RESOLVED) {
+        throw new ConflictException('Notification is already resolved');
+      }
 
-    notification.status = NotificationStatus.RESOLVED;
-    notification.resolvedAt = new Date();
-    notification.resolvedByUserId = actor.id;
-    return this.notificationRepo.save(notification);
+      const before = { status: notification.status };
+      notification.status = NotificationStatus.RESOLVED;
+      notification.resolvedAt = new Date();
+      notification.resolvedByUserId = actor.id;
+      const saved = await manager.save(notification);
+
+      await this.auditService.record(manager, {
+        actorUserId: actor.id,
+        entityType: 'Notification',
+        entityId: saved.id,
+        action: 'RESOLVE',
+        before,
+        after: {
+          status: saved.status,
+          resolvedAt: saved.resolvedAt?.toISOString() ?? null,
+          resolvedByUserId: saved.resolvedByUserId,
+        },
+        source: 'manual',
+      });
+
+      return saved;
+    });
   }
 }

@@ -53,9 +53,12 @@ export class NotificationsController {
     summary: 'Mark a notification as acknowledged (seen, not yet resolved)',
   })
   @ApiOkResponse({ type: NotificationResponseDto })
-  async acknowledge(@Param('id', ParseUUIDPipe) id: string) {
+  async acknowledge(
+    @Param('id', ParseUUIDPipe) id: string,
+    @CurrentUser() user: RequestUser,
+  ) {
     return NotificationResponseDto.fromEntity(
-      await this.notificationsService.acknowledge(id),
+      await this.notificationsService.acknowledge(id, user),
     );
   }
 
