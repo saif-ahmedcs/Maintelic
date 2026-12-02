@@ -27,6 +27,7 @@ import {
   type WorkOrder,
 } from '../work-orders/api';
 import { EditPlanDialog } from './EditPlanDialog';
+import { PlanTaskDialog } from './PlanTaskDialog';
 import { getMaintenancePlan, type MaintenanceTask } from './api';
 
 const WORK_ORDERS_PAGE_SIZE = 10;
@@ -59,6 +60,12 @@ export default function PlanDetailPage() {
 
   const [editOpen, setEditOpen] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
+  // `taskDialog` is closed when null; `{ task: null }` adds a task, and
+  // `{ task }` edits that task.
+  const [taskDialog, setTaskDialog] = useState<{
+    task: MaintenanceTask | null;
+  } | null>(null);
+  const [taskNotice, setTaskNotice] = useState<string | null>(null);
 
   const page = Number(searchParams.get('page')) || 1;
 
@@ -178,6 +185,27 @@ export default function PlanDetailPage() {
       render: (row) => String(row.position),
     },
     { key: 'description', header: 'Task' },
+    ...(canManage
+      ? [
+          {
+            key: 'actions',
+            header: 'Actions',
+            align: 'right' as const,
+            render: (row: NumberedTask) => (
+              <Button
+                variant="ghost"
+                aria-label={`Edit task ${row.position}: ${row.description}`}
+                onClick={() => {
+                  setTaskNotice(null);
+                  setTaskDialog({ task: row });
+                }}
+              >
+                Edit
+              </Button>
+            ),
+          },
+        ]
+      : []),
   ];
 
   const workOrderColumns: TableColumn<WorkOrder>[] = [
@@ -306,9 +334,27 @@ export default function PlanDetailPage() {
       </Surface>
 
       <div className="flex flex-col gap-3">
-        <Eyebrow tone="silver" size="label">
-          Tasks
-        </Eyebrow>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <Eyebrow tone="silver" size="label">
+            Tasks
+          </Eyebrow>
+          {canManage && (
+            <Button
+              variant="ghost"
+              onClick={() => {
+                setTaskNotice(null);
+                setTaskDialog({ task: null });
+              }}
+            >
+              Add task
+            </Button>
+          )}
+        </div>
+        {taskNotice && (
+          <p role="status" className="font-ui text-ui text-text-mist">
+            {taskNotice}
+          </p>
+        )}
         <Table
           columns={taskColumns}
           rows={numberedTasks}
@@ -346,6 +392,16 @@ export default function PlanDetailPage() {
         open={editOpen}
         onClose={() => setEditOpen(false)}
         plan={plan}
+      />
+
+      <PlanTaskDialog
+        open={taskDialog !== null}
+        onClose={() => setTaskDialog(null)}
+        planId={plan.id}
+        task={taskDialog?.task ?? null}
+        onSaved={(mode) =>
+          setTaskNotice(mode === 'created' ? 'Task added.' : 'Task updated.')
+        }
       />
     </div>
   );

@@ -510,6 +510,40 @@ export interface paths {
     patch: operations['MaintenancePlansController_update'];
     trace?: never;
   };
+  '/maintenance-plans/{planId}/tasks': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Add a task to the end of a maintenance plan (ADMIN, SUPERVISOR) */
+    post: operations['MaintenancePlansController_createTask'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/maintenance-plans/{planId}/tasks/{taskId}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    /** Edit a maintenance plan task's description (ADMIN, SUPERVISOR) */
+    patch: operations['MaintenancePlansController_updateTask'];
+    trace?: never;
+  };
   '/spare-parts': {
     parameters: {
       query?: never;
@@ -1036,6 +1070,17 @@ export interface components {
       intervalDays?: number;
       nextDueAt?: string;
       active?: boolean;
+    };
+    CreateMaintenanceTaskDto: {
+      /**
+       * @description What to do. Surrounding whitespace is trimmed; the task is appended after the plan's existing tasks.
+       * @example Check lubrication
+       */
+      description: string;
+    };
+    UpdateMaintenanceTaskDto: {
+      /** @example Inspect seals */
+      description: string;
     };
     SparePartResponseDto: {
       id: string;
@@ -2338,6 +2383,57 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['MaintenancePlanResponseDto'];
+        };
+      };
+    };
+  };
+  MaintenancePlansController_createTask: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        planId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['CreateMaintenanceTaskDto'];
+      };
+    };
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['MaintenanceTaskResponseDto'];
+        };
+      };
+    };
+  };
+  MaintenancePlansController_updateTask: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        planId: string;
+        taskId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['UpdateMaintenanceTaskDto'];
+      };
+    };
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['MaintenanceTaskResponseDto'];
         };
       };
     };

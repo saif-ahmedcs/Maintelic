@@ -24,9 +24,14 @@ import { mapPaginated } from '../common/pagination/paginate';
 import { PaginationQueryDto } from '../common/pagination/pagination-query.dto';
 import { RoleName } from '../users/entities/role.entity';
 import { CreateMaintenancePlanDto } from './dto/create-maintenance-plan.dto';
+import { CreateMaintenanceTaskDto } from './dto/create-maintenance-task.dto';
 import { MaintenancePlanQueryDto } from './dto/maintenance-plan-query.dto';
-import { MaintenancePlanResponseDto } from './dto/maintenance-plan-response.dto';
+import {
+  MaintenancePlanResponseDto,
+  MaintenanceTaskResponseDto,
+} from './dto/maintenance-plan-response.dto';
 import { UpdateMaintenancePlanDto } from './dto/update-maintenance-plan.dto';
+import { UpdateMaintenanceTaskDto } from './dto/update-maintenance-task.dto';
 import { MaintenancePlansService } from './maintenance-plans.service';
 
 @ApiTags('maintenance-plans')
@@ -99,6 +104,39 @@ export class MaintenancePlansController {
   ) {
     return MaintenancePlanResponseDto.fromEntity(
       await this.plansService.update(id, dto, user),
+    );
+  }
+
+  @Post(':planId/tasks')
+  @Roles(RoleName.ADMIN, RoleName.SUPERVISOR)
+  @ApiOperation({
+    summary: 'Add a task to the end of a maintenance plan (ADMIN, SUPERVISOR)',
+  })
+  @ApiOkResponse({ type: MaintenanceTaskResponseDto })
+  async createTask(
+    @Param('planId', ParseUUIDPipe) planId: string,
+    @Body() dto: CreateMaintenanceTaskDto,
+    @CurrentUser() user: RequestUser,
+  ) {
+    return MaintenanceTaskResponseDto.fromEntity(
+      await this.plansService.createTask(planId, dto, user),
+    );
+  }
+
+  @Patch(':planId/tasks/:taskId')
+  @Roles(RoleName.ADMIN, RoleName.SUPERVISOR)
+  @ApiOperation({
+    summary: "Edit a maintenance plan task's description (ADMIN, SUPERVISOR)",
+  })
+  @ApiOkResponse({ type: MaintenanceTaskResponseDto })
+  async updateTask(
+    @Param('planId', ParseUUIDPipe) planId: string,
+    @Param('taskId', ParseUUIDPipe) taskId: string,
+    @Body() dto: UpdateMaintenanceTaskDto,
+    @CurrentUser() user: RequestUser,
+  ) {
+    return MaintenanceTaskResponseDto.fromEntity(
+      await this.plansService.updateTask(planId, taskId, dto, user),
     );
   }
 

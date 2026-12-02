@@ -3,6 +3,7 @@ import { Asset, AssetStatus } from '../assets/entities/asset.entity';
 import { RequestUser } from '../auth/interfaces/request-user.interface';
 import { RoleName } from '../users/entities/role.entity';
 import { MaintenancePlan } from './entities/maintenance-plan.entity';
+import { MaintenanceTask } from './entities/maintenance-task.entity';
 import { MaintenancePlansService } from './maintenance-plans.service';
 
 describe('MaintenancePlansService notification reconciliation', () => {
@@ -391,6 +392,199 @@ describe('MaintenancePlansService and decommissioned assets (BL-03)', () => {
         manager,
         expect.objectContaining({ actorUserId: null }),
       );
+    });
+  });
+});
+
+describe('MaintenancePlansService tasks', () => {
+  let service: MaintenancePlansService;
+  let manager: {
+    findOne: jest.Mock;
+    create: jest.Mock;
+    save: jest.Mock;
+    createQueryBuilder: jest.Mock;
+  };
+  let maxQb: { select: jest.Mock; where: jest.Mock; getRawOne: jest.Mock };
+  let taskRepo: { find: jest.Mock };
+  let auditService: { record: jest.Mock };
+
+  const actor: RequestUser = {
+    id: 'user-1',
+    email: 'admin@example.com',
+    roles: [RoleName.ADMIN],
+  };
+
+  beforeEach(() => {
+    maxQb = {
+      select: jest.fn().mockReturnThis(),
+      where: jest.fn().mockReturnThis(),
+      getRawOne: jest.fn(async () => ({ maxIndex: null })),
+    };
+    manager = {
+      findOne: jest.fn(),
+      create: jest.fn((_entity, plain) => ({ ...plain })),
+      save: jest.fn(async (entity) => ({ id: 'task-new', ...entity })),
+      createQueryBuilder: jest.fn(() => maxQb),
+    };
+    taskRepo = { find: jest.fn(async () => []) };
+    auditService = { record: jest.fn(async () => ({})) };
+    service = new MaintenancePlansService(
+      {} as any,
+      taskRepo as any,
+      { transaction: jest.fn((cb) => cb(manager)) } as any,
+      auditService as any,
+      { resolveActive: jest.fn() } as any,
+    );
+  });
+
+  describe('findTasksForPlan', () => {
+    it('orders by orderIndex with id as a stable tie-breaker', async () => {
+      await service.findTasksForPlan('plan-1');
+
+      expect(taskRepo.find).toHaveBeenCalledWith({
+        where: { planId: 'plan-1' },
+        order: { orderIndex: 'ASC', id: 'ASC' },
+      });
+    });
+  });
+
+  describe('createTask', () => {
+    it('locks the plan row, then appends at orderIndex 0 for an empty plan', async () => {
+      manager.findOne.mockResolvedValue({ id: 'plan-1' });
+
+      const task = await service.createTask(
+        'plan-1',
+        { description: 'Check lubrication' },
+        actor,
+      );
+
+      expect(manager.findOne).toHaveBeenCalledWith(
+        MaintenancePlan,
+        expect.objectContaining({
+          where: { id: 'plan-1' },
+          lock: { mode: 'pessimistic_write' },
+        }),
+      );
+      expect(task).toMatchObject({
+        planId: 'plan-1',
+        description: 'Check lubrication',
+        orderIndex: 0,
+      });
+    });
+
+    it('appends after the current highest orderIndex (numeric string from pg is coerced)', async () => {
+      manager.findOne.mockResolvedValue({ id: 'plan-1' });
+      maxQb.getRawOne.mockResolvedValue({ maxIndex: '4' });
+
+      const task = await service.createTask(
+        'plan-1',
+        { description: 'Replace filter' },
+        actor,
+      );
+
+      expect(task.orderIndex).toBe(5);
+      expect(maxQb.where).toHaveBeenCalledWith('task.planId = :planId', {
+        planId: 'plan-1',
+      });
+    });
+
+    it('throws NotFound for a nonexistent plan and writes nothing', async () => {
+      manager.findOne.mockResolvedValue(null);
+
+      await expect(
+        service.createTask('missing', { description: 'x' }, actor),
+      ).rejects.toThrow(NotFoundException);
+      expect(manager.save).not.toHaveBeenCalled();
+      expect(auditService.record).not.toHaveBeenCalled();
+    });
+
+    it('records a CREATE audit entry for the task', async () => {
+      manager.findOne.mockResolvedValue({ id: 'plan-1' });
+
+      await service.createTask('plan-1', { description: 'Inspect' }, actor);
+
+      expect(auditService.record).toHaveBeenCalledWith(
+        manager,
+        expect.objectContaining({
+          actorUserId: 'user-1',
+          entityType: 'MaintenanceTask',
+          entityId: 'task-new',
+          action: 'CREATE',
+          before: null,
+          after: { planId: 'plan-1', description: 'Inspect', orderIndex: 0 },
+        }),
+      );
+    });
+  });
+
+  describe('updateTask', () => {
+    const existing = () => ({
+      id: 'task-1',
+      planId: 'plan-1',
+      description: 'Old',
+      orderIndex: 3,
+    });
+
+    it('scopes the task lookup to the plan in the URL', async () => {
+      manager.findOne
+        .mockResolvedValueOnce({ id: 'plan-1' })
+        .mockResolvedValueOnce(existing());
+
+      await service.updateTask(
+        'plan-1',
+        'task-1',
+        { description: 'New' },
+        actor,
+      );
+
+      expect(manager.findOne).toHaveBeenNthCalledWith(2, MaintenanceTask, {
+        where: { id: 'task-1', planId: 'plan-1' },
+      });
+    });
+
+    it('changes only the description and leaves orderIndex untouched', async () => {
+      manager.findOne
+        .mockResolvedValueOnce({ id: 'plan-1' })
+        .mockResolvedValueOnce(existing());
+
+      const saved = await service.updateTask(
+        'plan-1',
+        'task-1',
+        { description: 'New' },
+        actor,
+      );
+
+      expect(saved).toMatchObject({ description: 'New', orderIndex: 3 });
+      expect(auditService.record).toHaveBeenCalledWith(
+        manager,
+        expect.objectContaining({
+          entityType: 'MaintenanceTask',
+          action: 'UPDATE',
+          before: { planId: 'plan-1', description: 'Old' },
+          after: { planId: 'plan-1', description: 'New' },
+        }),
+      );
+    });
+
+    it('throws NotFound when the plan does not exist', async () => {
+      manager.findOne.mockResolvedValueOnce(null);
+
+      await expect(
+        service.updateTask('missing', 'task-1', { description: 'x' }, actor),
+      ).rejects.toThrow(NotFoundException);
+      expect(manager.save).not.toHaveBeenCalled();
+    });
+
+    it('throws NotFound when the task belongs to a different plan (lookup is plan-scoped)', async () => {
+      manager.findOne
+        .mockResolvedValueOnce({ id: 'plan-2' })
+        .mockResolvedValueOnce(null);
+
+      await expect(
+        service.updateTask('plan-2', 'task-1', { description: 'x' }, actor),
+      ).rejects.toThrow(NotFoundException);
+      expect(manager.save).not.toHaveBeenCalled();
+      expect(auditService.record).not.toHaveBeenCalled();
     });
   });
 });

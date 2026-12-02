@@ -18,8 +18,10 @@ import { RequestUser } from '../auth/interfaces/request-user.interface';
 import { paginate, PaginatedResult } from '../common/pagination/paginate';
 import { PaginationQueryDto } from '../common/pagination/pagination-query.dto';
 import { CreateMaintenancePlanDto } from './dto/create-maintenance-plan.dto';
+import { CreateMaintenanceTaskDto } from './dto/create-maintenance-task.dto';
 import { MaintenancePlanQueryDto } from './dto/maintenance-plan-query.dto';
 import { UpdateMaintenancePlanDto } from './dto/update-maintenance-plan.dto';
+import { UpdateMaintenanceTaskDto } from './dto/update-maintenance-task.dto';
 import { MaintenancePlan } from './entities/maintenance-plan.entity';
 import { MaintenanceTask } from './entities/maintenance-task.entity';
 import { daysFromNow } from '../common/utils/date.util';
@@ -93,7 +95,98 @@ export class MaintenancePlansService {
   async findTasksForPlan(planId: string): Promise<MaintenanceTask[]> {
     return this.taskRepo.find({
       where: { planId },
-      order: { orderIndex: 'ASC' },
+      order: { orderIndex: 'ASC', id: 'ASC' },
+    });
+  }
+
+  async createTask(
+    planId: string,
+    dto: CreateMaintenanceTaskDto,
+    actor: RequestUser,
+  ): Promise<MaintenanceTask> {
+    return this.dataSource.transaction(async (manager) => {
+      const plan = await manager.findOne(MaintenancePlan, {
+        where: { id: planId },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!plan) {
+        throw new NotFoundException(`Maintenance plan ${planId} not found`);
+      }
+
+      const { maxIndex } = (await manager
+        .createQueryBuilder(MaintenanceTask, 'task')
+        .select('MAX(task.orderIndex)', 'maxIndex')
+        .where('task.planId = :planId', { planId })
+        .getRawOne<{ maxIndex: number | string | null }>()) ?? {
+        maxIndex: null,
+      };
+      const orderIndex = maxIndex === null ? 0 : Number(maxIndex) + 1;
+
+      const saved = await manager.save(
+        manager.create(MaintenanceTask, {
+          planId,
+          description: dto.description,
+          orderIndex,
+        }),
+      );
+
+      await this.auditService.record(manager, {
+        actorUserId: actor.id,
+        entityType: 'MaintenanceTask',
+        entityId: saved.id,
+        action: 'CREATE',
+        before: null,
+        after: {
+          planId: saved.planId,
+          description: saved.description,
+          orderIndex: saved.orderIndex,
+        },
+        source: 'manual',
+      });
+
+      return saved;
+    });
+  }
+
+  async updateTask(
+    planId: string,
+    taskId: string,
+    dto: UpdateMaintenanceTaskDto,
+    actor: RequestUser,
+  ): Promise<MaintenanceTask> {
+    return this.dataSource.transaction(async (manager) => {
+      const plan = await manager.findOne(MaintenancePlan, {
+        where: { id: planId },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!plan) {
+        throw new NotFoundException(`Maintenance plan ${planId} not found`);
+      }
+
+      const task = await manager.findOne(MaintenanceTask, {
+        where: { id: taskId, planId },
+      });
+      if (!task) {
+        throw new NotFoundException(
+          `Task ${taskId} not found on maintenance plan ${planId}`,
+        );
+      }
+
+      const before = { planId: task.planId, description: task.description };
+      task.description = dto.description;
+      const saved = await manager.save(task);
+
+      await this.auditService.record(manager, {
+        actorUserId: actor.id,
+        entityType: 'MaintenanceTask',
+        entityId: saved.id,
+        action: 'UPDATE',
+        before,
+        after: { planId: saved.planId, description: saved.description },
+        source: 'manual',
+      });
+
+      return saved;
     });
   }
 

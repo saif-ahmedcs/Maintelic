@@ -97,3 +97,32 @@ export async function updateMaintenancePlan(
   });
   return maintenancePlanSchema.parse(data);
 }
+
+export interface MaintenanceTaskInput {
+  description: string;
+}
+
+/* POST /maintenance-plans/:planId/tasks (ADMIN, SUPERVISOR) */
+export async function createMaintenanceTask(
+  planId: string,
+  input: MaintenanceTaskInput,
+): Promise<MaintenanceTask> {
+  const data = await request<unknown>(`/maintenance-plans/${planId}/tasks`, {
+    method: 'POST',
+    body: input,
+  });
+  return maintenanceTaskSchema.parse(data);
+}
+
+/* PATCH /maintenance-plans/:planId/tasks/:taskId (ADMIN, SUPERVISOR) */
+export async function updateMaintenanceTask(
+  planId: string,
+  taskId: string,
+  input: MaintenanceTaskInput,
+): Promise<MaintenanceTask> {
+  const data = await request<unknown>(
+    `/maintenance-plans/${planId}/tasks/${taskId}`,
+    { method: 'PATCH', body: input },
+  );
+  return maintenanceTaskSchema.parse(data);
+}

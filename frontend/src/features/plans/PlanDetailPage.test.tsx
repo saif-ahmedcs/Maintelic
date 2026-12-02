@@ -273,6 +273,218 @@ describe('PlanDetailPage', () => {
     });
   });
 
+  describe('Task management', () => {
+    const TASKS = [
+      { id: 'task-1', description: 'Check lubrication', orderIndex: 0 },
+      { id: 'task-2', description: 'Inspect seals', orderIndex: 1 },
+    ];
+
+    it.each(['VIEWER', 'TECHNICIAN'])(
+      'hides Add task and per-task Edit for a %s',
+      async (role) => {
+        mockSession([role]);
+        await signIn({ accessToken: 'token', refreshToken: 'refresh' });
+        mockPlanEndpoints(makePlan({ tasks: TASKS }), makeAsset({}));
+
+        renderPage();
+
+        await screen.findByText('Check lubrication');
+        expect(
+          screen.queryByRole('button', { name: 'Add task' }),
+        ).not.toBeInTheDocument();
+        expect(
+          screen.queryByRole('button', { name: /^Edit task/ }),
+        ).not.toBeInTheDocument();
+        expect(
+          screen.queryByRole('columnheader', { name: 'Actions' }),
+        ).not.toBeInTheDocument();
+      },
+    );
+
+    it.each(['SUPERVISOR', 'ADMIN'])(
+      'offers Add task and an Edit button per task to a %s',
+      async (role) => {
+        mockSession([role]);
+        await signIn({ accessToken: 'token', refreshToken: 'refresh' });
+        mockPlanEndpoints(makePlan({ tasks: TASKS }), makeAsset({}));
+
+        renderPage();
+
+        await screen.findByText('Check lubrication');
+        expect(
+          screen.getByRole('button', { name: 'Add task' }),
+        ).toBeInTheDocument();
+        expect(
+          screen.getByRole('button', {
+            name: 'Edit task 1: Check lubrication',
+          }),
+        ).toBeInTheDocument();
+        expect(
+          screen.getByRole('button', { name: 'Edit task 2: Inspect seals' }),
+        ).toBeInTheDocument();
+      },
+    );
+
+    it('shows the empty state and still offers Add task for a manager', async () => {
+      mockSession(['SUPERVISOR']);
+      await signIn({ accessToken: 'token', refreshToken: 'refresh' });
+      mockPlanEndpoints(makePlan({ tasks: [] }), makeAsset({}));
+
+      renderPage();
+
+      expect(
+        await screen.findByText('No tasks defined for this plan yet.'),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByRole('button', { name: 'Add task' }),
+      ).toBeInTheDocument();
+    });
+
+    it('adds a task, refetches the plan, shows the new task in order and confirms success', async () => {
+      const user = userEvent.setup();
+      mockSession(['SUPERVISOR']);
+      await signIn({ accessToken: 'token', refreshToken: 'refresh' });
+
+      const plan = makePlan({ tasks: [...TASKS] });
+      const asset = makeAsset({});
+      let currentPlan = plan;
+      let posted: unknown = null;
+      server.use(
+        http.get(`/maintenance-plans/${plan.id}`, () =>
+          HttpResponse.json(currentPlan),
+        ),
+        http.get(`/assets/${asset.id}`, () => HttpResponse.json(asset)),
+        http.get('/work-orders', () => HttpResponse.json(emptyPage())),
+        http.post(
+          `/maintenance-plans/${plan.id}/tasks`,
+          async ({ request }) => {
+            posted = await request.json();
+            const created = {
+              id: 'task-3',
+              description: 'Replace filter',
+              orderIndex: 2,
+            };
+            currentPlan = {
+              ...currentPlan,
+              tasks: [...currentPlan.tasks, created],
+            };
+            return HttpResponse.json(created, { status: 201 });
+          },
+        ),
+      );
+
+      renderPage();
+
+      await screen.findByText('Inspect seals');
+      await user.click(screen.getByRole('button', { name: 'Add task' }));
+      const dialog = await screen.findByRole('dialog', { name: 'Add task' });
+      await user.type(
+        within(dialog).getByLabelText('Description'),
+        'Replace filter',
+      );
+      await user.click(
+        within(dialog).getByRole('button', { name: 'Add task' }),
+      );
+
+      expect(await screen.findByRole('status')).toHaveTextContent(
+        'Task added.',
+      );
+      expect(posted).toEqual({ description: 'Replace filter' });
+      await screen.findByText('Replace filter');
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+
+      const rows = screen.getAllByRole('row');
+      expect(within(rows[3]).getByText('3')).toBeInTheDocument();
+      expect(within(rows[3]).getByText('Replace filter')).toBeInTheDocument();
+    });
+
+    it('edits a task in place, keeping its position, and confirms success', async () => {
+      const user = userEvent.setup();
+      mockSession(['ADMIN']);
+      await signIn({ accessToken: 'token', refreshToken: 'refresh' });
+
+      const plan = makePlan({ tasks: [...TASKS] });
+      const asset = makeAsset({});
+      let currentPlan = plan;
+      let patched: unknown = null;
+      server.use(
+        http.get(`/maintenance-plans/${plan.id}`, () =>
+          HttpResponse.json(currentPlan),
+        ),
+        http.get(`/assets/${asset.id}`, () => HttpResponse.json(asset)),
+        http.get('/work-orders', () => HttpResponse.json(emptyPage())),
+        http.patch(
+          `/maintenance-plans/${plan.id}/tasks/task-1`,
+          async ({ request }) => {
+            patched = await request.json();
+            const updated = {
+              ...TASKS[0],
+              description: (patched as { description: string }).description,
+            };
+            currentPlan = {
+              ...currentPlan,
+              tasks: [updated, currentPlan.tasks[1]],
+            };
+            return HttpResponse.json(updated);
+          },
+        ),
+      );
+
+      renderPage();
+
+      await user.click(
+        await screen.findByRole('button', {
+          name: 'Edit task 1: Check lubrication',
+        }),
+      );
+      const dialog = await screen.findByRole('dialog', { name: 'Edit task' });
+      const input = within(dialog).getByLabelText('Description');
+      expect(input).toHaveValue('Check lubrication');
+      await user.clear(input);
+      await user.type(input, 'Check oil level');
+      await user.click(
+        within(dialog).getByRole('button', { name: 'Save changes' }),
+      );
+
+      expect(await screen.findByRole('status')).toHaveTextContent(
+        'Task updated.',
+      );
+      expect(patched).toEqual({ description: 'Check oil level' });
+      const rows = screen.getAllByRole('row');
+      expect(within(rows[1]).getByText('1')).toBeInTheDocument();
+      expect(within(rows[1]).getByText('Check oil level')).toBeInTheDocument();
+      expect(within(rows[2]).getByText('Inspect seals')).toBeInTheDocument();
+    });
+
+    it('shows the server error inside the dialog and keeps the task list unchanged on failure', async () => {
+      const user = userEvent.setup();
+      mockSession(['SUPERVISOR']);
+      await signIn({ accessToken: 'token', refreshToken: 'refresh' });
+      mockPlanEndpoints(makePlan({ tasks: TASKS }), makeAsset({}));
+      server.use(
+        http.post('/maintenance-plans/plan-1/tasks', () =>
+          HttpResponse.json({ message: 'Boom' }, { status: 500 }),
+        ),
+      );
+
+      renderPage();
+
+      await screen.findByText('Inspect seals');
+      await user.click(screen.getByRole('button', { name: 'Add task' }));
+      const dialog = await screen.findByRole('dialog', { name: 'Add task' });
+      await user.type(within(dialog).getByLabelText('Description'), 'New one');
+      await user.click(
+        within(dialog).getByRole('button', { name: 'Add task' }),
+      );
+
+      expect(await within(dialog).findByRole('alert')).toHaveTextContent(
+        /Something went wrong on our side/,
+      );
+      expect(screen.queryByRole('status')).not.toBeInTheDocument();
+      expect(screen.queryByText('New one', { selector: 'td' })).toBeNull();
+    });
+  });
+
   describe('Work order history (24.3)', () => {
     it('lists work orders raised from this plan, with reference and status', async () => {
       mockSession(['VIEWER']);
