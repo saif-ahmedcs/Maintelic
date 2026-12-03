@@ -30,6 +30,7 @@ import { JwtAuthGuard } from './auth/guards/jwt-auth.guard';
 import { UserThrottlerGuard } from './common/throttler/user-throttler.guard';
 import { defaultThrottleLimit } from './common/throttler/default-throttle';
 import { DEFAULT_JOB_RETENTION_OPTIONS } from './common/queue/job-retention';
+import { PG_UTC_SESSION_EXTRA } from './database/pg-session-options';
 
 @Module({
   imports: [
@@ -53,6 +54,7 @@ import { DEFAULT_JOB_RETENTION_OPTIONS } from './common/queue/job-retention';
         database: config.get<string>('POSTGRES_DB'),
         synchronize: false,
         autoLoadEntities: true,
+        extra: PG_UTC_SESSION_EXTRA,
       }),
     }),
     BullModule.forRootAsync({

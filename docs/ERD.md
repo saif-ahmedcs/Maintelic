@@ -37,7 +37,7 @@ erDiagram
         string name "nullable; required only via POST /users (B2.2)"
         string password_hash
         boolean is_active
-        timestamp created_at
+        timestamptz created_at
     }
 
     ROLES {
@@ -57,7 +57,7 @@ erDiagram
         timestamptz expires_at
         timestamptz revoked_at "nullable"
         uuid replaced_by_id "rotation chain"
-        timestamp created_at
+        timestamptz created_at
     }
 
     AUDIT_LOGS {
@@ -69,7 +69,7 @@ erDiagram
         jsonb before
         jsonb after
         string source "manual / auto:condition-monitoring"
-        timestamp created_at
+        timestamptz created_at
     }
 
     PLANTS {
@@ -100,7 +100,7 @@ erDiagram
         string model
         enum criticality "LOW/MEDIUM/HIGH/CRITICAL"
         enum status "OPERATIONAL/UNDER_MAINTENANCE/CRITICAL/DECOMMISSIONED"
-        timestamp installed_at
+        timestamptz installed_at
     }
 
     MAINTENANCE_PLANS {
@@ -108,8 +108,8 @@ erDiagram
         uuid asset_id FK
         string name
         int interval_days
-        timestamp last_completed_at
-        timestamp next_due_at
+        timestamptz last_completed_at
+        timestamptz next_due_at
         boolean active
     }
 
@@ -129,11 +129,11 @@ erDiagram
         enum priority "LOW/MEDIUM/HIGH/CRITICAL"
         uuid assigned_to_user_id FK "nullable"
         text description
-        timestamp opened_at
-        timestamp assigned_at
-        timestamp started_at
-        timestamp completed_at
-        timestamp cancelled_at
+        timestamptz opened_at
+        timestamptz assigned_at
+        timestamptz started_at
+        timestamptz completed_at
+        timestamptz cancelled_at
         numeric total_cost
         text ai_note "nullable, set by the AI diagnostic-notes feature"
     }
@@ -163,7 +163,7 @@ erDiagram
         uuid work_order_id FK "nullable"
         uuid created_by_user_id FK "nullable"
         int resulting_quantity "CHECK >= 0, snapshot"
-        timestamp created_at
+        timestamptz created_at
     }
 
     ASSET_STATE_HISTORY {
@@ -171,7 +171,7 @@ erDiagram
         uuid asset_id FK
         enum previous_status
         enum new_status
-        timestamp changed_at
+        timestamptz changed_at
         uuid changed_by_user_id FK "nullable"
         string source "manual/work-order-completion/condition-monitoring"
     }
@@ -193,8 +193,8 @@ erDiagram
         uuid related_entity_id
         text message
         enum status "UNREAD/ACKNOWLEDGED/RESOLVED"
-        timestamp created_at
-        timestamp resolved_at
+        timestamptz created_at
+        timestamptz resolved_at
         uuid resolved_by_user_id FK "nullable"
         text ai_note "nullable, set by the AI diagnostic-notes feature"
     }

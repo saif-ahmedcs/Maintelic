@@ -91,19 +91,19 @@ export class WorkOrder {
   @Column({ type: 'text' })
   description: string;
 
-  @CreateDateColumn({ name: 'opened_at' })
+  @CreateDateColumn({ name: 'opened_at', type: 'timestamptz' })
   openedAt: Date;
 
-  @Column({ name: 'assigned_at', type: 'timestamp', nullable: true })
+  @Column({ name: 'assigned_at', type: 'timestamptz', nullable: true })
   assignedAt: Date | null;
 
-  @Column({ name: 'started_at', type: 'timestamp', nullable: true })
+  @Column({ name: 'started_at', type: 'timestamptz', nullable: true })
   startedAt: Date | null;
 
-  @Column({ name: 'completed_at', type: 'timestamp', nullable: true })
+  @Column({ name: 'completed_at', type: 'timestamptz', nullable: true })
   completedAt: Date | null;
 
-  @Column({ name: 'cancelled_at', type: 'timestamp', nullable: true })
+  @Column({ name: 'cancelled_at', type: 'timestamptz', nullable: true })
   cancelledAt: Date | null;
 
   @Column({

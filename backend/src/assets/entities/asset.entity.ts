@@ -72,6 +72,6 @@ export class Asset {
   })
   status: AssetStatus;
 
-  @Column({ name: 'installed_at', type: 'timestamp', nullable: true })
+  @Column({ name: 'installed_at', type: 'timestamptz', nullable: true })
   installedAt: Date | null;
 }

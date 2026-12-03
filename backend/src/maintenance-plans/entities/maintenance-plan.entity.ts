@@ -28,10 +28,10 @@ export class MaintenancePlan {
   @Column({ name: 'interval_days', type: 'int' })
   intervalDays: number;
 
-  @Column({ name: 'last_completed_at', type: 'timestamp', nullable: true })
+  @Column({ name: 'last_completed_at', type: 'timestamptz', nullable: true })
   lastCompletedAt: Date | null;
 
-  @Column({ name: 'next_due_at', type: 'timestamp', nullable: true })
+  @Column({ name: 'next_due_at', type: 'timestamptz', nullable: true })
   nextDueAt: Date | null;
 
   @Column({ default: true })

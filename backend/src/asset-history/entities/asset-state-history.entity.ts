@@ -30,7 +30,7 @@ export class AssetStateHistory {
   @Column({ name: 'new_status', type: 'enum', enum: AssetStatus })
   newStatus: AssetStatus;
 
-  @CreateDateColumn({ name: 'changed_at' })
+  @CreateDateColumn({ name: 'changed_at', type: 'timestamptz' })
   changedAt: Date;
 
   @ManyToOne(() => User, { nullable: true, onDelete: 'SET NULL' })
