@@ -10,7 +10,11 @@ import { Pagination } from '../../design/Pagination';
 import { Panel } from '../../design/Panel';
 import { Select, type SelectOption } from '../../design/Select';
 import { ApiError, toUserMessage } from '../../lib/api/errors';
-import { formatDateTime } from '../../lib/format';
+import {
+  formatDateTime,
+  plantDayEndInclusiveIso,
+  plantDayStartIso,
+} from '../../lib/format';
 import { AuditChangeDiff } from './AuditChangeDiff';
 import { listAuditLogs, type AuditLog } from './api';
 
@@ -128,8 +132,8 @@ export default function AuditPage() {
         page,
         entityType: entityType || undefined,
         action: action || undefined,
-        dateFrom: dateFrom ? `${dateFrom}T00:00:00.000Z` : undefined,
-        dateTo: dateTo ? `${dateTo}T23:59:59.999Z` : undefined,
+        dateFrom: plantDayStartIso(dateFrom),
+        dateTo: plantDayEndInclusiveIso(dateTo),
       }),
   });
 

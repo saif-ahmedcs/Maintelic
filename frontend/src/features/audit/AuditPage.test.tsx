@@ -33,13 +33,13 @@ afterEach(async () => {
   await signOut();
 });
 
-function renderPage() {
+function renderPage(initialEntry = '/app/audit') {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
   return render(
     <QueryClientProvider client={queryClient}>
-      <MemoryRouter initialEntries={['/app/audit']}>
+      <MemoryRouter initialEntries={[initialEntry]}>
         <AuditPage />
       </MemoryRouter>
     </QueryClientProvider>,
@@ -186,5 +186,51 @@ describe('AuditPage', () => {
     expect(
       screen.queryByRole('button', { name: /export/i }),
     ).not.toBeInTheDocument();
+  });
+
+  describe('date filters (plant timezone UTC)', () => {
+    async function requestedParams(initialEntry: string) {
+      mockSession(['ADMIN']);
+      await signIn({ accessToken: 'token', refreshToken: 'refresh' });
+
+      const requests: URL[] = [];
+      server.use(
+        http.get('/audit', ({ request }) => {
+          requests.push(new URL(request.url));
+          return HttpResponse.json({
+            data: [],
+            meta: { page: 1, limit: 20, total: 0, totalPages: 0 },
+          });
+        }),
+      );
+
+      renderPage(initialEntry);
+      await screen.findByText('No audit entries match these filters.');
+
+      expect(requests).toHaveLength(1);
+      return requests[0]!.searchParams;
+    }
+
+    it('requests the whole selected UTC day, ending one microsecond before the next day', async () => {
+      const params = await requestedParams(
+        '/app/audit?dateFrom=2026-10-19&dateTo=2026-10-21',
+      );
+
+      expect(params.get('dateFrom')).toBe('2026-10-19T00:00:00.000Z');
+      expect(params.get('dateTo')).toBe('2026-10-21T23:59:59.999999Z');
+    });
+
+    it('sends no date bounds when no dates are selected', async () => {
+      const params = await requestedParams('/app/audit');
+
+      expect(params.has('dateFrom')).toBe(false);
+      expect(params.has('dateTo')).toBe(false);
+    });
+
+    it('sends only the bound that was chosen', async () => {
+      const fromOnly = await requestedParams('/app/audit?dateFrom=2026-10-19');
+      expect(fromOnly.get('dateFrom')).toBe('2026-10-19T00:00:00.000Z');
+      expect(fromOnly.has('dateTo')).toBe(false);
+    });
   });
 });

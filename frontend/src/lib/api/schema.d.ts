@@ -653,6 +653,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/work-orders/assignees': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List users a work order can be assigned to (ADMIN, SUPERVISOR; paginated)
+     * @description Backs the assignee picker and assignee names on work order screens. Returns only active users holding an ADMIN, SUPERVISOR or TECHNICIAN role, and only their id, name and email. Roles and account state are not returned or filterable; user administration stays on the ADMIN-only /users endpoints.
+     */
+    get: operations['WorkOrdersController_findAssignees'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/work-orders/{id}': {
     parameters: {
       query?: never;
@@ -1178,6 +1198,12 @@ export interface components {
       /** @description Reason given when the order was blocked; cleared when it is restarted */
       blockReason: Record<string, never> | null;
       parts: components['schemas']['WorkOrderPartResponseDto'][];
+    };
+    AssigneeResponseDto: {
+      id: string;
+      name: Record<string, never> | null;
+      /** @description Used as the display label when the user has no name */
+      email: string;
     };
     CreateWorkOrderDto: {
       assetId: string;
@@ -2694,6 +2720,31 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['WorkOrderResponseDto'];
+        };
+      };
+    };
+  };
+  WorkOrdersController_findAssignees: {
+    parameters: {
+      query?: {
+        page?: number;
+        limit?: number;
+        /** @description Column to sort by (resource-specific) */
+        sortBy?: string;
+        sortDir?: 'ASC' | 'DESC' | 'asc' | 'desc';
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['AssigneeResponseDto'][];
         };
       };
     };
