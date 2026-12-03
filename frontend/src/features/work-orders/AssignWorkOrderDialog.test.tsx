@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { axe } from 'jest-axe';
 import { HttpResponse, http } from 'msw';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { server } from '../../test/msw/server';
 import { AssignWorkOrderDialog } from './AssignWorkOrderDialog';
 
@@ -11,28 +11,35 @@ interface TestUser {
   id: string;
   name: string | null;
   email?: string;
-  isActive?: boolean;
-  roles?: string[];
 }
 
+// What GET /work-orders/assignees returns: the backend has already dropped
+// deactivated users and users without an assignee role (e.g. VIEWER-only).
 const USERS: TestUser[] = [
-  { id: 'u-admin', name: 'Alice Admin', roles: ['ADMIN'] },
-  { id: 'u-tech', name: 'Tom Technician', roles: ['TECHNICIAN'] },
-  { id: 'u-sup', name: 'Sue Supervisor', roles: ['SUPERVISOR'] },
+  { id: 'u-admin', name: 'Alice Admin' },
+  { id: 'u-tech', name: 'Tom Technician' },
+  { id: 'u-sup', name: 'Sue Supervisor' },
   { id: 'u-nameless', name: null, email: 'nameless@plant.example' },
-  { id: 'u-inactive', name: 'Ivan Inactive', isActive: false },
-  { id: 'u-viewer', name: 'Vera Viewer', roles: ['VIEWER'] },
 ];
+
+// GET /users is ADMIN-only; the picker must never depend on it.
+let adminUsersApiCalls = 0;
+beforeEach(() => {
+  adminUsersApiCalls = 0;
+  server.use(
+    http.get('/users', () => {
+      adminUsersApiCalls += 1;
+      return HttpResponse.json({ message: 'Forbidden' }, { status: 403 });
+    }),
+  );
+});
 
 function mockUsers(users: TestUser[] = USERS) {
   server.use(
-    http.get('/users', () =>
+    http.get('/work-orders/assignees', () =>
       HttpResponse.json({
         data: users.map((user) => ({
           email: `${user.id}@plant.example`,
-          isActive: true,
-          roles: ['TECHNICIAN'],
-          createdAt: '2026-01-01T00:00:00.000Z',
           ...user,
         })),
         meta: {
@@ -102,7 +109,7 @@ describe('AssignWorkOrderDialog', () => {
   });
 
   it('shows a disabled loading picker while users load', async () => {
-    server.use(http.get('/users', () => new Promise(() => {})));
+    server.use(http.get('/work-orders/assignees', () => new Promise(() => {})));
     renderDialog();
 
     const combobox = await screen.findByRole('combobox');
@@ -110,7 +117,7 @@ describe('AssignWorkOrderDialog', () => {
     expect(combobox).toHaveAttribute('placeholder', 'Loading users…');
   });
 
-  it('offers only active users who hold an assignee role', async () => {
+  it('offers the users the assignee lookup returns, sorted, labelled by name or email, without touching the ADMIN-only users API', async () => {
     mockUsers();
     renderDialog();
     await openOptions();
@@ -125,6 +132,58 @@ describe('AssignWorkOrderDialog', () => {
       'Sue Supervisor',
       'Tom Technician',
     ]);
+    expect(adminUsersApiCalls).toBe(0);
+  });
+
+  it('requests the lookup sorted ascending, page by page', async () => {
+    const seen: string[] = [];
+    server.use(
+      http.get('/work-orders/assignees', ({ request }) => {
+        const url = new URL(request.url);
+        seen.push(
+          `${url.searchParams.get('page')}:${url.searchParams.get('sortDir')}`,
+        );
+        const page = Number(url.searchParams.get('page'));
+        return HttpResponse.json({
+          data: [
+            { id: `u-${page}`, name: `User ${page}`, email: `u${page}@x` },
+          ],
+          meta: { page, limit: 100, total: 2, totalPages: 2 },
+        });
+      }),
+    );
+    renderDialog();
+    await openOptions();
+
+    expect(
+      (await screen.findAllByRole('option')).map((o) => o.textContent),
+    ).toEqual(['User 1', 'User 2']);
+    expect(seen).toEqual(['1:ASC', '2:ASC']);
+  });
+
+  it('does not keep roles or account state the server might send', async () => {
+    server.use(
+      http.get('/work-orders/assignees', () =>
+        HttpResponse.json({
+          data: [
+            {
+              id: 'u-tech',
+              name: 'Tom Technician',
+              email: 'tom@plant.example',
+              roles: ['TECHNICIAN'],
+              isActive: true,
+              passwordHash: 'should-never-be-here',
+            },
+          ],
+          meta: { page: 1, limit: 100, total: 1, totalPages: 1 },
+        }),
+      ),
+    );
+    const { listUserDirectory } = await import('../users/api');
+
+    expect(await listUserDirectory()).toEqual([
+      { id: 'u-tech', name: 'Tom Technician', email: 'tom@plant.example' },
+    ]);
   });
 
   it('marks the current assignee', async () => {
@@ -137,8 +196,8 @@ describe('AssignWorkOrderDialog', () => {
     ).toBeInTheDocument();
   });
 
-  it('says so when no eligible user exists', async () => {
-    mockUsers([{ id: 'u-viewer', name: 'Vera Viewer', roles: ['VIEWER'] }]);
+  it('says so when the lookup returns no assignable user', async () => {
+    mockUsers([]);
     renderDialog();
 
     expect(
@@ -243,7 +302,9 @@ describe('AssignWorkOrderDialog', () => {
 
   it('offers a retry when the users fail to load', async () => {
     server.use(
-      http.get('/users', () => HttpResponse.json({}, { status: 500 })),
+      http.get('/work-orders/assignees', () =>
+        HttpResponse.json({}, { status: 500 }),
+      ),
     );
     renderDialog();
 

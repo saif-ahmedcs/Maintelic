@@ -137,6 +137,94 @@ describe('UsersService', () => {
     });
   });
 
+  describe('findAssignablePaginated (P2-3)', () => {
+    function mockAssigneeQuery(rows: { id: string }[], total: number) {
+      const qb: any = {
+        alias: 'user',
+        select: jest.fn().mockReturnThis(),
+        where: jest.fn().mockReturnThis(),
+        andWhere: jest.fn().mockReturnThis(),
+        innerJoin: jest.fn().mockReturnThis(),
+        orderBy: jest.fn().mockReturnThis(),
+        addOrderBy: jest.fn().mockReturnThis(),
+        skip: jest.fn().mockReturnThis(),
+        take: jest.fn().mockReturnThis(),
+        getManyAndCount: jest.fn().mockResolvedValue([rows, total]),
+      };
+      userRepo.createQueryBuilder.mockReturnValue(qb);
+      return qb;
+    }
+
+    const baseQuery = { page: 2, limit: 10, sortDir: 'ASC' as const };
+
+    it('selects only id, name and email, so no password hash is ever loaded', async () => {
+      const qb = mockAssigneeQuery([], 0);
+
+      await service.findAssignablePaginated(baseQuery as any);
+
+      expect(qb.select).toHaveBeenCalledWith([
+        'user.id',
+        'user.name',
+        'user.email',
+      ]);
+    });
+
+    it('restricts to active users holding exactly the work order assignee roles', async () => {
+      const qb = mockAssigneeQuery([], 0);
+
+      await service.findAssignablePaginated(baseQuery as any);
+
+      expect(qb.where).toHaveBeenCalledWith('user.isActive = :active', {
+        active: true,
+      });
+      expect(qb.innerJoin).toHaveBeenCalledWith(
+        'user.roles',
+        'assigneeRole',
+        'assigneeRole.name IN (:...roles)',
+        {
+          roles: [RoleName.ADMIN, RoleName.SUPERVISOR, RoleName.TECHNICIAN],
+        },
+      );
+      const { roles } = qb.innerJoin.mock.calls[0][3];
+      expect(roles).not.toContain(RoleName.VIEWER);
+    });
+
+    it('paginates with the caller page and limit and returns the rows and meta', async () => {
+      const qb = mockAssigneeQuery([{ id: 'u1' }, { id: 'u2' }], 12);
+
+      const result = await service.findAssignablePaginated(baseQuery as any);
+
+      expect(qb.skip).toHaveBeenCalledWith(10);
+      expect(qb.take).toHaveBeenCalledWith(10);
+      expect(result.data.map((u) => u.id)).toEqual(['u1', 'u2']);
+      expect(result.meta).toEqual({
+        page: 2,
+        limit: 10,
+        total: 12,
+        totalPages: 2,
+      });
+    });
+
+    it('does not re-fetch full user rows (so roles and other fields are not loaded)', async () => {
+      mockAssigneeQuery([{ id: 'u1' }], 1);
+
+      await service.findAssignablePaginated(baseQuery as any);
+
+      expect(userRepo.find).not.toHaveBeenCalled();
+    });
+
+    it('ignores a sort column that is not whitelisted', async () => {
+      const qb = mockAssigneeQuery([], 0);
+
+      await service.findAssignablePaginated({
+        ...baseQuery,
+        sortBy: 'user.passwordHash',
+      } as any);
+
+      expect(qb.orderBy).toHaveBeenCalledWith('user.email', 'ASC');
+    });
+  });
+
   describe('createUser', () => {
     const dto = {
       email: 'new@example.com',

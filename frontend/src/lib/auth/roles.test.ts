@@ -14,6 +14,7 @@ const EXPECTED_PERMISSIONS: Record<keyof typeof can, Role[]> = {
   cancelWorkOrder: ['ADMIN', 'SUPERVISOR'],
   beWorkOrderAssignee: ['ADMIN', 'SUPERVISOR', 'TECHNICIAN'],
   actOnAnyWorkOrder: ['ADMIN', 'SUPERVISOR'],
+  viewAssignees: ['ADMIN', 'SUPERVISOR'],
   manageSpareParts: ['ADMIN', 'SUPERVISOR'],
   adjustStock: ['ADMIN', 'SUPERVISOR'],
   acknowledgeAlert: ['ADMIN', 'SUPERVISOR', 'TECHNICIAN'],

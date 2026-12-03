@@ -32,6 +32,11 @@ export const can = {
   // WorkOrdersService.isPrivileged: may start/block/complete a work order
   // without being its assignee, and may assign it to or take it from others
   actOnAnyWorkOrder: (roles: Role[]) => hasAny(roles, ['ADMIN', 'SUPERVISOR']),
+  // GET /work-orders/assignees: the restricted lookup (id/name/email of
+  // assignable users only) behind the assignee picker and assignee names.
+  // Same roles as actOnAnyWorkOrder, but kept separate: it is the permission
+  // for reading that endpoint, not for acting on work orders.
+  viewAssignees: (roles: Role[]) => hasAny(roles, ['ADMIN', 'SUPERVISOR']),
   // POST/PATCH/DELETE /spare-parts
   manageSpareParts: (roles: Role[]) => hasAny(roles, ['ADMIN', 'SUPERVISOR']),
   // POST /spare-parts/:id/restock, /adjust

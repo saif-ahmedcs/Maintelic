@@ -4,7 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { axe } from 'jest-axe';
 import { HttpResponse, http } from 'msw';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { server } from '../../test/msw/server';
 import { signIn, signOut } from '../../lib/auth/session';
 import WorkOrderDetailPage from './WorkOrderDetailPage';
@@ -540,12 +540,24 @@ describe('Work order assignee', () => {
     );
   }
 
+  // GET /users is ADMIN-only; the page must use the assignee lookup instead.
+  let adminUsersApiCalls = 0;
+  beforeEach(() => {
+    adminUsersApiCalls = 0;
+    server.use(
+      http.get('/users', () => {
+        adminUsersApiCalls += 1;
+        return HttpResponse.json({ message: 'Forbidden' }, { status: 403 });
+      }),
+    );
+  });
+
   function mockUsers(
     users: { id: string; name: string | null }[],
     onRequest?: (url: URL) => void,
   ) {
     server.use(
-      http.get('/users', ({ request }) => {
+      http.get('/work-orders/assignees', ({ request }) => {
         const url = new URL(request.url);
         onRequest?.(url);
         const page = Number(url.searchParams.get('page') ?? '1');
@@ -555,9 +567,6 @@ describe('Work order assignee', () => {
           data: slice.map((user) => ({
             ...user,
             email: `${user.id}@plant.example`,
-            isActive: true,
-            roles: ['TECHNICIAN'],
-            createdAt: '2026-01-01T00:00:00.000Z',
           })),
           meta: {
             page,
@@ -619,26 +628,32 @@ describe('Work order assignee', () => {
     expect(screen.getByText('You')).toBeInTheDocument();
   });
 
-  it('lets an ADMIN see another user’s name via the users list, requested once', async () => {
-    const requests: URL[] = [];
-    mockUsers(
-      [
-        { id: 'user-1', name: 'Alice Admin' },
-        { id: 'user-2', name: 'Tom Technician' },
-      ],
-      (url) => requests.push(url),
-    );
-    await loadPage(
-      ['ADMIN'],
-      makeWorkOrder({ status: 'ASSIGNED', assignedToUserId: 'user-2' }),
-    );
+  it.each(['ADMIN', 'SUPERVISOR'])(
+    'lets a %s see another user’s name via the assignee lookup, requested once (P2-3)',
+    async (role) => {
+      const requests: URL[] = [];
+      mockUsers(
+        [
+          { id: 'user-1', name: 'Alice Admin' },
+          { id: 'user-2', name: 'Tom Technician' },
+        ],
+        (url) => requests.push(url),
+      );
+      await loadPage(
+        [role],
+        makeWorkOrder({ status: 'ASSIGNED', assignedToUserId: 'user-2' }),
+      );
 
-    expect(await screen.findByText('Tom Technician')).toBeInTheDocument();
-    expect(requests).toHaveLength(1);
-    expect(screen.queryByText('user-2@plant.example')).not.toBeInTheDocument();
-  });
+      expect(await screen.findByText('Tom Technician')).toBeInTheDocument();
+      expect(requests).toHaveLength(1);
+      expect(adminUsersApiCalls).toBe(0);
+      expect(
+        screen.queryByText('user-2@plant.example'),
+      ).not.toBeInTheDocument();
+    },
+  );
 
-  it('finds the assignee on a later page of the users list', async () => {
+  it('finds the assignee on a later page of the assignee lookup', async () => {
     const users = Array.from({ length: 120 }, (_, i) => ({
       id: `u-${i}`,
       name: `User ${i}`,
@@ -674,24 +689,26 @@ describe('Work order assignee', () => {
     expect(await screen.findByText('Name unavailable')).toBeInTheDocument();
   });
 
-  it('shows "Name unavailable" when the users list fails to load', async () => {
+  it('shows "Name unavailable" when the assignee lookup fails to load', async () => {
     server.use(
-      http.get('/users', () => HttpResponse.json({}, { status: 500 })),
+      http.get('/work-orders/assignees', () =>
+        HttpResponse.json({}, { status: 500 }),
+      ),
     );
     await loadPage(
-      ['ADMIN'],
+      ['SUPERVISOR'],
       makeWorkOrder({ status: 'ASSIGNED', assignedToUserId: 'user-2' }),
     );
 
     expect(await screen.findByText('Name unavailable')).toBeInTheDocument();
   });
 
-  it.each(['SUPERVISOR', 'TECHNICIAN', 'VIEWER'])(
-    'does not call the ADMIN-only users API for a %s and shows a fallback',
+  it.each(['TECHNICIAN', 'VIEWER'])(
+    'makes no lookup request for a %s and shows a fallback (not authorised to see names)',
     async (role) => {
-      let usersRequested = false;
+      let lookupRequested = false;
       mockUsers([{ id: 'user-2', name: 'Tom Technician' }], () => {
-        usersRequested = true;
+        lookupRequested = true;
       });
       await loadPage(
         [role],
@@ -700,7 +717,8 @@ describe('Work order assignee', () => {
 
       expect(screen.getByText('Name unavailable')).toBeInTheDocument();
       expect(screen.queryByText('Tom Technician')).not.toBeInTheDocument();
-      expect(usersRequested).toBe(false);
+      expect(lookupRequested).toBe(false);
+      expect(adminUsersApiCalls).toBe(0);
     },
   );
 
@@ -726,6 +744,16 @@ describe('Work order action permissions', () => {
     mockSession(roles);
     await signIn({ accessToken: 'token', refreshToken: 'refresh' });
     mockWorkOrderEndpoints(workOrder);
+    // ADMIN/SUPERVISOR look up other assignees' names; names are not under
+    // test here, so answer with an empty directory.
+    server.use(
+      http.get('/work-orders/assignees', () =>
+        HttpResponse.json({
+          data: [],
+          meta: { page: 1, limit: 100, total: 0, totalPages: 1 },
+        }),
+      ),
+    );
     renderPage();
     await screen.findByText('Replace worn seal');
   }
@@ -883,21 +911,31 @@ describe('Work order assign / reassign', () => {
   const PICKER_BUTTONS = ['Assign to user', 'Reassign'];
 
   const DIRECTORY = [
-    { id: 'user-1', name: 'Alice Admin', roles: ['ADMIN'] },
-    { id: 'user-2', name: 'Tom Technician', roles: ['TECHNICIAN'] },
-    { id: 'user-3', name: 'Tina Technician', roles: ['TECHNICIAN'] },
+    { id: 'user-1', name: 'Alice Admin' },
+    { id: 'user-2', name: 'Tom Technician' },
+    { id: 'user-3', name: 'Tina Technician' },
   ];
+
+  // GET /users is ADMIN-only; the picker must use the assignee lookup instead.
+  let adminUsersApiCalls = 0;
+  beforeEach(() => {
+    adminUsersApiCalls = 0;
+    server.use(
+      http.get('/users', () => {
+        adminUsersApiCalls += 1;
+        return HttpResponse.json({ message: 'Forbidden' }, { status: 403 });
+      }),
+    );
+  });
 
   function mockUsers(onRequest?: () => void) {
     server.use(
-      http.get('/users', () => {
+      http.get('/work-orders/assignees', () => {
         onRequest?.();
         return HttpResponse.json({
           data: DIRECTORY.map((user) => ({
             ...user,
             email: `${user.id}@plant.example`,
-            isActive: true,
-            createdAt: '2026-01-01T00:00:00.000Z',
           })),
           meta: {
             page: 1,
@@ -910,11 +948,16 @@ describe('Work order assign / reassign', () => {
     );
   }
 
+  let lookupRequests = 0;
+
   async function loadAs(roles: string[], workOrder: WorkOrder) {
+    lookupRequests = 0;
     mockSession(roles);
     await signIn({ accessToken: 'token', refreshToken: 'refresh' });
     mockWorkOrderEndpoints(workOrder);
-    mockUsers();
+    mockUsers(() => {
+      lookupRequests += 1;
+    });
     renderPage();
     await screen.findByText('Replace worn seal');
   }
@@ -925,26 +968,39 @@ describe('Work order assign / reassign', () => {
     );
   }
 
-  it.each([
-    ['OPEN', null, 'Assign to user'],
-    ['ASSIGNED', 'user-2', 'Reassign'],
-    ['IN_PROGRESS', 'user-2', 'Reassign'],
-    ['BLOCKED', 'user-2', 'Reassign'],
-    ['IN_PROGRESS', null, 'Assign to user'],
-  ] as const)(
-    'offers an ADMIN the picker on a %s work order assigned to %s',
-    async (status, assignee, label) => {
-      await loadAs(
-        ['ADMIN'],
-        makeWorkOrder({
-          status,
-          assignedToUserId: assignee,
-          blockReason: status === 'BLOCKED' ? 'Waiting on part' : null,
-        }),
-      );
-      expect(pickerButtons()).toEqual([label]);
-    },
-  );
+  describe.each(['ADMIN', 'SUPERVISOR'])('as a %s', (role) => {
+    it.each([
+      ['OPEN', null, 'Assign to user'],
+      ['ASSIGNED', 'user-2', 'Reassign'],
+      ['IN_PROGRESS', 'user-2', 'Reassign'],
+      ['BLOCKED', 'user-2', 'Reassign'],
+      ['IN_PROGRESS', null, 'Assign to user'],
+    ] as const)(
+      'offers the picker on a %s work order assigned to %s',
+      async (status, assignee, label) => {
+        await loadAs(
+          [role],
+          makeWorkOrder({
+            status,
+            assignedToUserId: assignee,
+            blockReason: status === 'BLOCKED' ? 'Waiting on part' : null,
+          }),
+        );
+        expect(pickerButtons()).toEqual([label]);
+      },
+    );
+
+    it.each(['COMPLETED', 'CANCELLED'] as const)(
+      'offers no picker on a %s work order',
+      async (status) => {
+        await loadAs(
+          [role],
+          makeWorkOrder({ status, assignedToUserId: 'user-2' }),
+        );
+        expect(pickerButtons()).toEqual([]);
+      },
+    );
+  });
 
   it('keeps Assign to me alongside the picker on an OPEN work order', async () => {
     await loadAs(['ADMIN'], makeWorkOrder({ status: 'OPEN' }));
@@ -956,98 +1012,98 @@ describe('Work order assign / reassign', () => {
     ).toBeInTheDocument();
   });
 
-  it.each(['COMPLETED', 'CANCELLED'] as const)(
-    'offers no picker on a %s work order',
-    async (status) => {
-      await loadAs(
-        ['ADMIN'],
-        makeWorkOrder({ status, assignedToUserId: 'user-2' }),
-      );
-      expect(pickerButtons()).toEqual([]);
-    },
-  );
-
-  it.each(['SUPERVISOR', 'TECHNICIAN', 'VIEWER'])(
-    'offers a %s no picker',
+  it.each(['TECHNICIAN', 'VIEWER'])(
+    'offers a %s no picker and requests no user lookup',
     async (role) => {
       await loadAs(
         [role],
         makeWorkOrder({ status: 'ASSIGNED', assignedToUserId: 'user-1' }),
       );
       expect(pickerButtons()).toEqual([]);
+      expect(lookupRequests).toBe(0);
+      expect(adminUsersApiCalls).toBe(0);
     },
   );
 
-  it('reassigns to the chosen user and shows the new assignee', async () => {
-    mockSession(['ADMIN']);
-    await signIn({ accessToken: 'token', refreshToken: 'refresh' });
-    mockUsers();
+  it.each(['ADMIN', 'SUPERVISOR'])(
+    'lets a %s reassign to the chosen user and shows the new assignee',
+    async (role) => {
+      mockSession([role]);
+      await signIn({ accessToken: 'token', refreshToken: 'refresh' });
+      mockUsers();
 
-    let current = makeWorkOrder({
-      status: 'IN_PROGRESS',
-      assignedToUserId: 'user-2',
-    });
-    let patchBody: unknown;
-    server.use(
-      http.get('/work-orders/wo-1', () => HttpResponse.json(current)),
-      http.get('/assets/asset-1', () => HttpResponse.json(makeAsset())),
-      http.patch('/work-orders/wo-1/assign', async ({ request }) => {
-        patchBody = await request.json();
-        current = {
-          ...current,
-          assignedToUserId: (patchBody as { assignedToUserId: string })
-            .assignedToUserId,
-        };
-        return HttpResponse.json(current);
-      }),
-    );
+      let current = makeWorkOrder({
+        status: 'IN_PROGRESS',
+        assignedToUserId: 'user-2',
+      });
+      let patchBody: unknown;
+      server.use(
+        http.get('/work-orders/wo-1', () => HttpResponse.json(current)),
+        http.get('/assets/asset-1', () => HttpResponse.json(makeAsset())),
+        http.patch('/work-orders/wo-1/assign', async ({ request }) => {
+          patchBody = await request.json();
+          current = {
+            ...current,
+            assignedToUserId: (patchBody as { assignedToUserId: string })
+              .assignedToUserId,
+          };
+          return HttpResponse.json(current);
+        }),
+      );
 
-    const user = userEvent.setup();
-    renderPage();
-    expect(await screen.findByText('Tom Technician')).toBeInTheDocument();
+      const user = userEvent.setup();
+      renderPage();
+      expect(await screen.findByText('Tom Technician')).toBeInTheDocument();
 
-    await user.click(screen.getByRole('button', { name: 'Reassign' }));
-    const combobox = await screen.findByRole('combobox');
-    await waitFor(() => expect(combobox).toBeEnabled());
-    await user.click(combobox);
-    await user.click(
-      await screen.findByRole('option', { name: 'Tina Technician' }),
-    );
-    await user.click(screen.getByRole('button', { name: 'Save assignee' }));
+      await user.click(screen.getByRole('button', { name: 'Reassign' }));
+      const combobox = await screen.findByRole('combobox');
+      await waitFor(() => expect(combobox).toBeEnabled());
+      await user.click(combobox);
+      await user.click(
+        await screen.findByRole('option', { name: 'Tina Technician' }),
+      );
+      await user.click(screen.getByRole('button', { name: 'Save assignee' }));
 
-    await waitFor(() =>
-      expect(screen.queryByRole('dialog')).not.toBeInTheDocument(),
-    );
-    expect(patchBody).toEqual({ assignedToUserId: 'user-3' });
-    expect(await screen.findByText('Tina Technician')).toBeInTheDocument();
-    expect(screen.queryByText('Tom Technician')).not.toBeInTheDocument();
-    // Status is untouched by a reassignment.
-    expect(
-      screen.getByRole('button', { name: 'Complete' }),
-    ).toBeInTheDocument();
-  });
+      await waitFor(() =>
+        expect(screen.queryByRole('dialog')).not.toBeInTheDocument(),
+      );
+      expect(patchBody).toEqual({ assignedToUserId: 'user-3' });
+      expect(await screen.findByText('Tina Technician')).toBeInTheDocument();
+      expect(screen.queryByText('Tom Technician')).not.toBeInTheDocument();
+      // Status is untouched by a reassignment.
+      expect(
+        screen.getByRole('button', { name: 'Complete' }),
+      ).toBeInTheDocument();
+      // The picker never needed the ADMIN-only user list.
+      expect(adminUsersApiCalls).toBe(0);
+    },
+  );
 
-  it('shares one users request between the assignee name and the picker', async () => {
-    mockSession(['ADMIN']);
-    await signIn({ accessToken: 'token', refreshToken: 'refresh' });
-    mockWorkOrderEndpoints(
-      makeWorkOrder({ status: 'ASSIGNED', assignedToUserId: 'user-2' }),
-    );
-    let usersRequests = 0;
-    mockUsers(() => {
-      usersRequests += 1;
-    });
+  it.each(['ADMIN', 'SUPERVISOR'])(
+    'shares one lookup request between the assignee name and the picker for a %s',
+    async (role) => {
+      mockSession([role]);
+      await signIn({ accessToken: 'token', refreshToken: 'refresh' });
+      mockWorkOrderEndpoints(
+        makeWorkOrder({ status: 'ASSIGNED', assignedToUserId: 'user-2' }),
+      );
+      let usersRequests = 0;
+      mockUsers(() => {
+        usersRequests += 1;
+      });
 
-    const user = userEvent.setup();
-    renderPage();
-    await screen.findByText('Tom Technician');
+      const user = userEvent.setup();
+      renderPage();
+      await screen.findByText('Tom Technician');
 
-    await user.click(screen.getByRole('button', { name: 'Reassign' }));
-    const combobox = await screen.findByRole('combobox');
-    await waitFor(() => expect(combobox).toBeEnabled());
+      await user.click(screen.getByRole('button', { name: 'Reassign' }));
+      const combobox = await screen.findByRole('combobox');
+      await waitFor(() => expect(combobox).toBeEnabled());
 
-    expect(usersRequests).toBe(1);
-  });
+      expect(usersRequests).toBe(1);
+      expect(adminUsersApiCalls).toBe(0);
+    },
+  );
 
   it('still lets a TECHNICIAN assign themselves, sending no assignee id', async () => {
     mockSession(['TECHNICIAN']);

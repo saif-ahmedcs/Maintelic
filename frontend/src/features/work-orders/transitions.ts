@@ -65,7 +65,7 @@ export function canPickAssignee(
 ): boolean {
   return (
     can.actOnAnyWorkOrder(actor.roles) &&
-    can.manageUsers(actor.roles) &&
+    can.viewAssignees(actor.roles) &&
     REASSIGNABLE_STATUSES.includes(workOrder.status)
   );
 }

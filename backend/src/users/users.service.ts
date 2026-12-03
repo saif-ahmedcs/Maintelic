@@ -11,6 +11,7 @@ import { BCRYPT_SALT_ROUNDS } from '../auth/auth.constants';
 import { RefreshToken } from '../auth/entities/refresh-token.entity';
 import { RequestUser } from '../auth/interfaces/request-user.interface';
 import { paginate, PaginatedResult } from '../common/pagination/paginate';
+import { PaginationQueryDto } from '../common/pagination/pagination-query.dto';
 import { generateTemporaryPassword } from '../common/utils/generate-temporary-password';
 import { CreateUserDto } from './dto/create-user.dto';
 import { UpdateUserDto } from './dto/update-user.dto';
@@ -26,7 +27,10 @@ import {
 } from '../work-orders/work-order-lifecycle';
 import { Role, RoleName } from './entities/role.entity';
 import { User } from './entities/user.entity';
-import { hasWorkOrderAssigneeRole } from './work-order-eligibility';
+import {
+  hasWorkOrderAssigneeRole,
+  WORK_ORDER_ASSIGNEE_ROLES,
+} from './work-order-eligibility';
 
 const SORTABLE_FIELDS = ['user.email', 'user.name', 'user.createdAt'];
 
@@ -81,6 +85,29 @@ export class UsersService {
     });
 
     return { ...result, data: await this.withRoles(result.data) };
+  }
+
+  /* GET /work-orders/assignees */
+  async findAssignablePaginated(
+    query: PaginationQueryDto,
+  ): Promise<PaginatedResult<Pick<User, 'id' | 'name' | 'email'>>> {
+    const qb = this.userRepo
+      .createQueryBuilder('user')
+      .select(['user.id', 'user.name', 'user.email'])
+      .where('user.isActive = :active', { active: true })
+      .innerJoin(
+        'user.roles',
+        'assigneeRole',
+        'assigneeRole.name IN (:...roles)',
+        {
+          roles: WORK_ORDER_ASSIGNEE_ROLES,
+        },
+      );
+
+    return paginate(qb, query, {
+      defaultSortBy: 'user.email',
+      allowedSortFields: SORTABLE_FIELDS,
+    });
   }
 
   private async withRoles(users: User[]): Promise<User[]> {

@@ -22,7 +22,10 @@ import { Roles } from '../auth/decorators/roles.decorator';
 import { RolesGuard } from '../auth/guards/roles.guard';
 import type { RequestUser } from '../auth/interfaces/request-user.interface';
 import { mapPaginated } from '../common/pagination/paginate';
+import { PaginationQueryDto } from '../common/pagination/pagination-query.dto';
 import { RoleName } from '../users/entities/role.entity';
+import { UsersService } from '../users/users.service';
+import { AssigneeResponseDto } from './dto/assignee-response.dto';
 import { AssignWorkOrderDto } from './dto/assign-work-order.dto';
 import { BlockWorkOrderDto } from './dto/block-work-order.dto';
 import { CompleteWorkOrderDto } from './dto/complete-work-order.dto';
@@ -36,7 +39,10 @@ import { WorkOrdersService } from './work-orders.service';
 @Controller('work-orders')
 @UseGuards(RolesGuard)
 export class WorkOrdersController {
-  constructor(private readonly workOrdersService: WorkOrdersService) {}
+  constructor(
+    private readonly workOrdersService: WorkOrdersService,
+    private readonly usersService: UsersService,
+  ) {}
 
   @Get()
   @ApiOperation({
@@ -54,6 +60,24 @@ export class WorkOrdersController {
     return mapPaginated(result, (workOrder) =>
       WorkOrderResponseDto.fromEntity(workOrder),
     );
+  }
+
+  @Get('assignees')
+  @Roles(RoleName.ADMIN, RoleName.SUPERVISOR)
+  @ApiOperation({
+    summary:
+      'List users a work order can be assigned to (ADMIN, SUPERVISOR; paginated)',
+    description:
+      'Backs the assignee picker and assignee names on work order screens. ' +
+      'Returns only active users holding an ADMIN, SUPERVISOR or TECHNICIAN ' +
+      'role, and only their id, name and email. Roles and account state are ' +
+      'not returned or filterable; user administration stays on the ' +
+      'ADMIN-only /users endpoints.',
+  })
+  @ApiOkResponse({ type: AssigneeResponseDto, isArray: true })
+  async findAssignees(@Query() query: PaginationQueryDto) {
+    const result = await this.usersService.findAssignablePaginated(query);
+    return mapPaginated(result, (user) => AssigneeResponseDto.fromEntity(user));
   }
 
   @Get(':id')

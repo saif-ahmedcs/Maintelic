@@ -91,7 +91,7 @@ function SparePartNameCell({ sparePartId }: { sparePartId: string }) {
 function AssigneeName({ userId }: { userId: string }) {
   const { user: sessionUser } = useSession();
   const isSelf = sessionUser?.id === userId;
-  const canLookUp = !isSelf && can.manageUsers(sessionUser?.roles ?? []);
+  const canLookUp = !isSelf && can.viewAssignees(sessionUser?.roles ?? []);
 
   const { data: directory, isLoading } = useUserDirectory(canLookUp);
   const data = directory?.find((entry) => entry.id === userId);

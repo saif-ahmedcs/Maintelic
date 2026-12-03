@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { Role } from '../../lib/auth/roles';
+import { can, type Role } from '../../lib/auth/roles';
 import type { WorkOrderStatus } from './api';
 import {
   actionTargetStatus,
@@ -192,21 +192,29 @@ describe('canPickAssignee', () => {
     },
   );
 
+  it.each(['OPEN', 'ASSIGNED', 'IN_PROGRESS', 'BLOCKED'] as WorkOrderStatus[])(
+    'allows a SUPERVISOR to assign or reassign a %s work order (P2-3)',
+    (status) => {
+      expect(canPickAssignee(actor('SUPERVISOR'), { status })).toBe(true);
+    },
+  );
+
   it.each(['COMPLETED', 'CANCELLED'] as WorkOrderStatus[])(
-    'offers nothing on a %s work order',
+    'offers nothing on a %s work order, for ADMIN or SUPERVISOR',
     (status) => {
       expect(canPickAssignee(actor('ADMIN'), { status })).toBe(false);
+      expect(canPickAssignee(actor('SUPERVISOR'), { status })).toBe(false);
     },
   );
 
   it.each(['TECHNICIAN', 'VIEWER'] as Role[])('denies a %s', (role) => {
     expect(canPickAssignee(actor(role), { status: 'ASSIGNED' })).toBe(false);
+    expect(canPickAssignee(actor(role), { status: 'OPEN' })).toBe(false);
   });
 
-  it('denies a SUPERVISOR for now: the user list the picker needs is ADMIN-only', () => {
-    expect(canPickAssignee(actor('SUPERVISOR'), { status: 'ASSIGNED' })).toBe(
-      false,
-    );
+  it('does not depend on user-management access', () => {
+    expect(can.manageUsers(['SUPERVISOR'])).toBe(false);
+    expect(canPickAssignee(actor('SUPERVISOR'), { status: 'OPEN' })).toBe(true);
   });
 
   it('denies a user with no roles', () => {

@@ -500,6 +500,23 @@ describe('WorkOrdersService.complete', () => {
       ).resolves.toMatchObject({ assignedToUserId: 'tech-1' });
     });
 
+    it('lets an admin assign an OPEN work order to another eligible user', async () => {
+      const admin: RequestUser = {
+        id: 'admin-1',
+        email: 'admin@example.com',
+        roles: [RoleName.ADMIN],
+      };
+      workOrder.status = WorkOrderStatus.OPEN;
+      workOrder.assignedToUserId = null;
+
+      await expect(
+        service.assign('wo-1', { assignedToUserId: 'tech-2' }, admin),
+      ).resolves.toMatchObject({
+        status: WorkOrderStatus.ASSIGNED,
+        assignedToUserId: 'tech-2',
+      });
+    });
+
     it('keeps a 409 for a non-assignable status even when owned by someone else', async () => {
       workOrder.status = WorkOrderStatus.IN_PROGRESS;
       workOrder.assignedToUserId = 'tech-2';

@@ -4,6 +4,7 @@ import { NotificationsModule } from '../notifications/notifications.module';
 import { AuditModule } from '../audit/audit.module';
 import { InventoryModule } from '../inventory/inventory.module';
 import { AssetHistoryModule } from '../asset-history/asset-history.module';
+import { UsersModule } from '../users/users.module';
 import { WorkOrderPart } from './entities/work-order-part.entity';
 import { WorkOrder } from './entities/work-order.entity';
 import { WorkOrdersController } from './work-orders.controller';
@@ -16,6 +17,7 @@ import { WorkOrdersService } from './work-orders.service';
     InventoryModule,
     AssetHistoryModule,
     NotificationsModule,
+    UsersModule,
   ],
   controllers: [WorkOrdersController],
   providers: [WorkOrdersService],

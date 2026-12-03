@@ -33,7 +33,6 @@ export function AssignWorkOrderDialog({
   const directoryQuery = useUserDirectory(open);
 
   const assigneeOptions: SelectOption[] = (directoryQuery.data ?? [])
-    .filter((entry) => entry.assignable)
     .map((entry) => ({
       value: entry.id,
       label: `${entry.name?.trim() || entry.email}${
