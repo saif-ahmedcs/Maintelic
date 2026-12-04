@@ -66,18 +66,46 @@ const username = process.env.MQTT_USERNAME;
 const password = process.env.MQTT_PASSWORD;
 const client = mqtt.connect(`mqtt://${host}:${port}`, { username, password });
 
-client.on("connect", () => {
-  console.log(
-    `Simulator connected to mqtt://${host}:${port}, publishing ${assets.length} assets every ${PUBLISH_INTERVAL_MS}ms`,
-  );
-  setInterval(() => {
+let publishTimer: NodeJS.Timeout | undefined;
+
+function startPublishing(): void {
+  if (publishTimer) {
+    return;
+  }
+  publishTimer = setInterval(() => {
     for (const asset of assets) {
       const reading = buildReading(asset);
       client.publish(topicFor(asset), JSON.stringify(reading), { qos: 1 });
     }
   }, PUBLISH_INTERVAL_MS);
+}
+
+function stopPublishing(): void {
+  if (!publishTimer) {
+    return;
+  }
+  clearInterval(publishTimer);
+  publishTimer = undefined;
+}
+
+client.on("connect", () => {
+  console.log(
+    `Simulator connected to mqtt://${host}:${port}, publishing ${assets.length} assets every ${PUBLISH_INTERVAL_MS}ms`,
+  );
+  startPublishing();
 });
+
+client.on("end", stopPublishing);
 
 client.on("error", (err) => {
   console.error("Simulator MQTT error:", err.message);
 });
+
+function shutdown(): void {
+  stopPublishing();
+  client.end(false, {}, () => process.exit(0));
+  setTimeout(() => process.exit(0), 2000).unref();
+}
+
+process.once("SIGINT", shutdown);
+process.once("SIGTERM", shutdown);
