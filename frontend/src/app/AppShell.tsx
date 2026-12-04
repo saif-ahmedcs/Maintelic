@@ -29,6 +29,7 @@ const NAV_ITEMS: NavItem[] = [
   { label: 'INVENTORY', to: '/spare-parts' },
   { label: 'TELEMETRY', to: '/telemetry' },
   { label: 'ALERTS', to: '/alerts' },
+  { label: 'PLANTS', to: '/plants', guard: can.managePlants },
   { label: 'AUDIT', to: '/audit', guard: can.viewAudit },
   { label: 'USERS', to: '/users', guard: can.manageUsers },
 ];
@@ -108,7 +109,10 @@ export function AppShell() {
             />
           </Link>
 
-          <nav aria-label="Main" className="hidden items-center gap-6 lg:flex">
+          <nav
+            aria-label="Main"
+            className="hidden items-center gap-4 min-[1440px]:gap-6 lg:flex"
+          >
             {visibleItems.map((item) => (
               <NavLink
                 key={item.to}

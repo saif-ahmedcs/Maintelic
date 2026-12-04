@@ -43,4 +43,56 @@ describe('AppRouter code-splitting (17.4)', () => {
 
     expect(await screen.findByText('Account')).toBeInTheDocument();
   });
+
+  it('renders the Plants page for an ADMIN at /plants', async () => {
+    mockedUseSession.mockReturnValue({
+      status: 'authenticated',
+      user: { id: 'user-1', email: 'admin@plant.example', roles: ['ADMIN'] },
+    });
+    mockAppShellEndpoints();
+    server.use(
+      http.get('/plants', () =>
+        HttpResponse.json({
+          data: [{ id: 'p1', name: 'Alexandria Plant', address: null }],
+          meta: { page: 1, limit: 20, total: 1, totalPages: 1 },
+        }),
+      ),
+    );
+    window.history.pushState({}, '', '/app/plants');
+
+    render(
+      <AppProviders>
+        <AppRouter />
+      </AppProviders>,
+    );
+
+    expect(
+      await screen.findByRole('heading', { name: 'Plants', level: 1 }),
+    ).toBeInTheDocument();
+    expect(await screen.findByText('Alexandria Plant')).toBeInTheDocument();
+  });
+
+  it('redirects a TECHNICIAN away from /plants to not-permitted', async () => {
+    mockedUseSession.mockReturnValue({
+      status: 'authenticated',
+      user: {
+        id: 'user-2',
+        email: 'tech@plant.example',
+        roles: ['TECHNICIAN'],
+      },
+    });
+    mockAppShellEndpoints();
+    window.history.pushState({}, '', '/app/plants');
+
+    render(
+      <AppProviders>
+        <AppRouter />
+      </AppProviders>,
+    );
+
+    expect(
+      await screen.findByRole('heading', { name: 'Not permitted' }),
+    ).toBeInTheDocument();
+    expect(window.location.pathname).toBe('/app/not-permitted');
+  });
 });

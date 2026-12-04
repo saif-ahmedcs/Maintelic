@@ -160,6 +160,36 @@ describe('AppShell nav — Users item visible only to ADMIN (Phase 21)', () => {
   });
 });
 
+describe('AppShell nav — Plants item follows can.managePlants', () => {
+  it.each(['ADMIN', 'SUPERVISOR'])(
+    'shows the PLANTS nav item for a %s',
+    async (role) => {
+      mockSession([role]);
+      await signIn({ accessToken: 'token', refreshToken: 'refresh' });
+      mockOverviewEndpoints();
+
+      renderAppAtOverview();
+
+      const nav = await screen.findByRole('navigation', { name: 'Main' });
+      expect(within(nav).getByText('PLANTS')).toBeInTheDocument();
+    },
+  );
+
+  it.each(['TECHNICIAN', 'VIEWER'])(
+    'hides the PLANTS nav item for a %s',
+    async (role) => {
+      mockSession([role]);
+      await signIn({ accessToken: 'token', refreshToken: 'refresh' });
+      mockOverviewEndpoints();
+
+      renderAppAtOverview();
+
+      const nav = await screen.findByRole('navigation', { name: 'Main' });
+      expect(within(nav).queryByText('PLANTS')).not.toBeInTheDocument();
+    },
+  );
+});
+
 describe('AppShell alert badge (14.4 / 14.5)', () => {
   it('shows the unread count and clears it once the alert is acknowledged', async () => {
     const user = userEvent.setup();
