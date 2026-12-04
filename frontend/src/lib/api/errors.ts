@@ -1,3 +1,5 @@
+export const PASSWORD_CHANGE_REQUIRED_CODE = 'PasswordChangeRequired';
+
 export class NetworkError extends Error {
   readonly path: string;
 

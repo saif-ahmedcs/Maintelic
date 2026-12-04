@@ -28,6 +28,7 @@ import { LoginDto } from './dto/login.dto';
 import { RefreshDto } from './dto/refresh.dto';
 import { ChangePasswordDto } from './dto/change-password.dto';
 import { Public } from './decorators/public.decorator';
+import { AllowWhenPasswordChangeRequired } from './decorators/allow-when-password-change-required.decorator';
 import { CurrentUser } from './decorators/current-user.decorator';
 import type { RequestUser } from './interfaces/request-user.interface';
 import { User } from '../users/entities/user.entity';
@@ -134,6 +135,7 @@ export class AuthController {
     res.clearCookie(REFRESH_COOKIE_NAME, { path: '/auth' });
   }
 
+  @AllowWhenPasswordChangeRequired()
   @Patch('password')
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiBearerAuth('access-token')
@@ -143,7 +145,8 @@ export class AuthController {
       'Verifies currentPassword, requires newPassword to be at least 12 ' +
       'characters, and revokes every other live refresh token for this ' +
       'user — the session that presents a live refresh_token cookie on ' +
-      'this request is kept; every other session is signed out.',
+      'this request is kept; every other session is signed out. Reachable ' +
+      'while `mustChangePassword` is set; on success the flag is cleared.',
   })
   @ApiBody({ type: ChangePasswordDto })
   @ApiUnauthorizedResponse({ description: 'Current password is incorrect' })
@@ -161,6 +164,7 @@ export class AuthController {
     );
   }
 
+  @AllowWhenPasswordChangeRequired()
   @Get('me')
   @ApiBearerAuth('access-token')
   @ApiOperation({
@@ -169,7 +173,9 @@ export class AuthController {
   @ApiOkResponse({
     description:
       'The authenticated user: id, email, name, roles, and whether a ' +
-      'password change is required (`mustChangePassword`).',
+      'password change is required (`mustChangePassword`). While it is ' +
+      'true, every other authenticated endpoint returns 403 with error ' +
+      '`PasswordChangeRequired`, except PATCH /auth/password.',
   })
   me(@CurrentUser() user: RequestUser) {
     return user;

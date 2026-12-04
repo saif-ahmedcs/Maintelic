@@ -27,6 +27,7 @@ import { NotificationsModule } from './notifications/notifications.module';
 import { ClientErrorsModule } from './client-errors/client-errors.module';
 import { APP_GUARD } from '@nestjs/core';
 import { JwtAuthGuard } from './auth/guards/jwt-auth.guard';
+import { PasswordChangeRequiredGuard } from './auth/guards/password-change-required.guard';
 import { UserThrottlerGuard } from './common/throttler/user-throttler.guard';
 import { defaultThrottleLimit } from './common/throttler/default-throttle';
 import { DEFAULT_JOB_RETENTION_OPTIONS } from './common/queue/job-retention';
@@ -98,6 +99,7 @@ import { PG_UTC_SESSION_EXTRA } from './database/pg-session-options';
     { provide: APP_FILTER, useClass: AllExceptionsFilter },
     { provide: APP_GUARD, useClass: UserThrottlerGuard },
     { provide: APP_GUARD, useClass: JwtAuthGuard },
+    { provide: APP_GUARD, useClass: PasswordChangeRequiredGuard },
   ],
 })
 export class AppModule implements NestModule {

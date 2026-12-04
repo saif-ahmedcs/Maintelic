@@ -64,7 +64,9 @@ export function AppShell() {
     queryKey: ['notifications', 'list', { status: 'UNREAD', limit: 5 }],
     queryFn: () => listNotifications({ status: 'UNREAD', limit: 5 }),
     refetchInterval: POLL_INTERVAL_MS,
-    enabled: Boolean(user),
+    // While a password change is forced the backend rejects everything but
+    // the change itself, so there is nothing to poll until it is done.
+    enabled: Boolean(user) && !user?.mustChangePassword,
   });
   const unreadCount = unreadAlertsQuery.data?.meta.total ?? 0;
 

@@ -323,3 +323,48 @@ describe('AppShell sign out confirmation', () => {
     expect(logout.count).toBe(1);
   });
 });
+
+describe('AppShell while a password change is forced (P2-1)', () => {
+  it('does not poll notifications, which the backend rejects, while the flag is set', async () => {
+    let notificationCalls = 0;
+    server.use(
+      http.get('/auth/me', () =>
+        HttpResponse.json({
+          id: 'user-1',
+          email: 'technician@plant.example',
+          roles: ['TECHNICIAN'],
+          mustChangePassword: true,
+        }),
+      ),
+      http.get('/notifications', () => {
+        notificationCalls += 1;
+        return HttpResponse.json({
+          data: [],
+          meta: { page: 1, limit: 5, total: 0, totalPages: 0 },
+        });
+      }),
+    );
+    await signIn({ accessToken: 'token', refreshToken: 'refresh' });
+
+    // A bare child route, so any /notifications call comes from the shell.
+    render(
+      <QueryClientProvider
+        client={
+          new QueryClient({ defaultOptions: { queries: { retry: false } } })
+        }
+      >
+        <MemoryRouter initialEntries={['/account']}>
+          <Routes>
+            <Route element={<AppShell />}>
+              <Route path="/account" element={<div>account</div>} />
+            </Route>
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    await screen.findByText('account');
+    await new Promise((resolve) => setTimeout(resolve, 100));
+
+    expect(notificationCalls).toBe(0);
+  });
+});

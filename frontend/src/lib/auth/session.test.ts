@@ -1,9 +1,12 @@
-import { act, cleanup, renderHook } from '@testing-library/react';
+import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { server } from '../../test/msw/server';
 import type { AuthTokens, AuthUser } from '../../features/auth/api';
-import { SESSION_EXPIRED_EVENT } from '../api/client';
+import {
+  PASSWORD_CHANGE_REQUIRED_EVENT,
+  SESSION_EXPIRED_EVENT,
+} from '../api/client';
 import {
   getAccessToken,
   refreshSessionUser,
@@ -321,6 +324,69 @@ describe('session expiry', () => {
       window.dispatchEvent(new Event(SESSION_EXPIRED_EVENT));
     });
 
+    expect(result.current).toEqual({ status: 'unauthenticated', user: null });
+  });
+});
+
+describe('forced password change lock (P2-1)', () => {
+  const LOCKED: AuthUser = { ...ME, mustChangePassword: true };
+
+  it('reloads the user when the backend locks a session the UI thought was unrestricted', async () => {
+    mockMeOk();
+    await signIn(TOKENS);
+    const { result } = renderHook(() => useSession());
+    expect(result.current.user?.mustChangePassword).toBeUndefined();
+
+    server.use(http.get('/auth/me', () => HttpResponse.json(LOCKED)));
+    act(() => {
+      window.dispatchEvent(new Event(PASSWORD_CHANGE_REQUIRED_EVENT));
+    });
+
+    await waitFor(() => {
+      expect(result.current).toEqual({ status: 'authenticated', user: LOCKED });
+    });
+    expect(getAccessToken()).toBe(TOKENS.accessToken);
+  });
+
+  it('does not refetch when the user is already known to be locked', async () => {
+    server.use(http.get('/auth/me', () => HttpResponse.json(LOCKED)));
+    await signIn(TOKENS);
+    let meCalls = 0;
+    server.use(
+      http.get('/auth/me', () => {
+        meCalls += 1;
+        return HttpResponse.json(LOCKED);
+      }),
+    );
+
+    act(() => {
+      window.dispatchEvent(new Event(PASSWORD_CHANGE_REQUIRED_EVENT));
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(meCalls).toBe(0);
+  });
+
+  it('does nothing when signed out', async () => {
+    let meCalls = 0;
+    server.use(
+      http.get('/auth/me', () => {
+        meCalls += 1;
+        return HttpResponse.json(LOCKED);
+      }),
+    );
+    const { result } = renderHook(() => useSession());
+
+    act(() => {
+      window.dispatchEvent(new Event(PASSWORD_CHANGE_REQUIRED_EVENT));
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(meCalls).toBe(0);
     expect(result.current).toEqual({ status: 'unauthenticated', user: null });
   });
 });

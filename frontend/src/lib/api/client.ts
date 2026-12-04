@@ -1,9 +1,15 @@
-import { ApiError, NetworkError, isTransientFailure } from './errors';
+import {
+  ApiError,
+  NetworkError,
+  PASSWORD_CHANGE_REQUIRED_CODE,
+  isTransientFailure,
+} from './errors';
 import { getAccessToken, setAccessToken } from './tokenStore';
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? '';
 
 export const SESSION_EXPIRED_EVENT = 'api:session-expired';
+export const PASSWORD_CHANGE_REQUIRED_EVENT = 'api:password-change-required';
 
 export type HttpMethod = 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE';
 
@@ -154,7 +160,14 @@ async function performRequest<T>(
   }
 
   if (!response.ok) {
-    throw await ApiError.fromResponse(response, path);
+    const error = await ApiError.fromResponse(response, path);
+    if (
+      response.status === 403 &&
+      error.code === PASSWORD_CHANGE_REQUIRED_CODE
+    ) {
+      window.dispatchEvent(new Event(PASSWORD_CHANGE_REQUIRED_EVENT));
+    }
+    throw error;
   }
 
   if (response.status === 204) {

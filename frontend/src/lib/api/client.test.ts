@@ -1,7 +1,11 @@
 import { HttpResponse, http } from 'msw';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { server } from '../../test/msw/server';
-import { request, SESSION_EXPIRED_EVENT } from './client';
+import {
+  PASSWORD_CHANGE_REQUIRED_EVENT,
+  request,
+  SESSION_EXPIRED_EVENT,
+} from './client';
 import { ApiError, NetworkError } from './errors';
 import { getAccessToken, setAccessToken } from './tokenStore';
 
@@ -313,5 +317,70 @@ describe('refresh serialization across tabs (AUTH-1)', () => {
 
     expect(onSessionExpired).not.toHaveBeenCalled();
     window.removeEventListener(SESSION_EXPIRED_EVENT, onSessionExpired);
+  });
+});
+
+describe('forced password change lock (P2-1)', () => {
+  beforeEach(() => {
+    setAccessToken('access-token');
+  });
+
+  afterEach(() => {
+    setAccessToken(null);
+  });
+
+  it('announces a 403 PasswordChangeRequired, still rejects with the ApiError, and neither refreshes nor signs out', async () => {
+    let refreshCalls = 0;
+    const onLocked = vi.fn();
+    const onSessionExpired = vi.fn();
+    window.addEventListener(PASSWORD_CHANGE_REQUIRED_EVENT, onLocked);
+    window.addEventListener(SESSION_EXPIRED_EVENT, onSessionExpired);
+    server.use(
+      http.get('/thing', () =>
+        HttpResponse.json(
+          {
+            statusCode: 403,
+            error: 'PasswordChangeRequired',
+            message: 'You must change your password before you can continue',
+          },
+          { status: 403 },
+        ),
+      ),
+      http.post('/auth/refresh', () => {
+        refreshCalls += 1;
+        return HttpResponse.json({ accessToken: 'fresh-access-token' });
+      }),
+    );
+
+    await expect(request('/thing')).rejects.toMatchObject({
+      status: 403,
+      code: 'PasswordChangeRequired',
+    });
+
+    expect(onLocked).toHaveBeenCalledTimes(1);
+    expect(refreshCalls).toBe(0);
+    expect(onSessionExpired).not.toHaveBeenCalled();
+    expect(getAccessToken()).toBe('access-token');
+
+    window.removeEventListener(PASSWORD_CHANGE_REQUIRED_EVENT, onLocked);
+    window.removeEventListener(SESSION_EXPIRED_EVENT, onSessionExpired);
+  });
+
+  it('does not announce an ordinary role 403', async () => {
+    const onLocked = vi.fn();
+    window.addEventListener(PASSWORD_CHANGE_REQUIRED_EVENT, onLocked);
+    server.use(
+      http.get('/thing', () =>
+        HttpResponse.json(
+          { statusCode: 403, error: 'Forbidden', message: 'No permission' },
+          { status: 403 },
+        ),
+      ),
+    );
+
+    await expect(request('/thing')).rejects.toMatchObject({ status: 403 });
+
+    expect(onLocked).not.toHaveBeenCalled();
+    window.removeEventListener(PASSWORD_CHANGE_REQUIRED_EVENT, onLocked);
   });
 });

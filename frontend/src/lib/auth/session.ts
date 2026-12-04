@@ -1,5 +1,9 @@
 import { useSyncExternalStore } from 'react';
-import { SESSION_EXPIRED_EVENT, refreshSession } from '../api/client';
+import {
+  PASSWORD_CHANGE_REQUIRED_EVENT,
+  SESSION_EXPIRED_EVENT,
+  refreshSession,
+} from '../api/client';
 import { isTransientFailure } from '../api/errors';
 import {
   getAccessToken as getStoredAccessToken,
@@ -76,6 +80,13 @@ function handleSessionExpired(): void {
   setState({ status: 'unauthenticated', user: null });
 }
 
+function handlePasswordChangeRequired(): void {
+  if (state.status !== 'authenticated' || state.user?.mustChangePassword) {
+    return;
+  }
+  refreshSessionUser().catch(() => {});
+}
+
 export async function restoreSession(): Promise<void> {
   try {
     await refreshSession();
@@ -93,6 +104,10 @@ export async function restoreSession(): Promise<void> {
 
 if (typeof window !== 'undefined') {
   window.addEventListener(SESSION_EXPIRED_EVENT, handleSessionExpired);
+  window.addEventListener(
+    PASSWORD_CHANGE_REQUIRED_EVENT,
+    handlePasswordChangeRequired,
+  );
 }
 
 export function useSession(): SessionState {

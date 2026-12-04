@@ -123,7 +123,7 @@ export interface paths {
     head?: never;
     /**
      * Change the current user’s own password
-     * @description Verifies currentPassword, requires newPassword to be at least 12 characters, and revokes every other live refresh token for this user — the session that presents a live refresh_token cookie on this request is kept; every other session is signed out.
+     * @description Verifies currentPassword, requires newPassword to be at least 12 characters, and revokes every other live refresh token for this user — the session that presents a live refresh_token cookie on this request is kept; every other session is signed out. Reachable while `mustChangePassword` is set; on success the flag is cleared.
      */
     patch: operations['AuthController_changePassword'];
     trace?: never;
@@ -1552,7 +1552,7 @@ export interface operations {
     };
     requestBody?: never;
     responses: {
-      /** @description The authenticated user: id, email, name, roles, and whether a password change is required (`mustChangePassword`). */
+      /** @description The authenticated user: id, email, name, roles, and whether a password change is required (`mustChangePassword`). While it is true, every other authenticated endpoint returns 403 with error `PasswordChangeRequired`, except PATCH /auth/password. */
       200: {
         headers: {
           [name: string]: unknown;
