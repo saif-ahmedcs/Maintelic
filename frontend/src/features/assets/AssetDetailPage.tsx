@@ -30,6 +30,7 @@ import {
   type AssetStateHistoryEntry,
   type AssetStatus,
 } from './api';
+import { selectActiveAiNote } from './activeDiagnosticNote';
 
 const REFERENCE_STALE_TIME = 5 * 60_000;
 const AI_NOTE_PROBE_LIMIT = 5;
@@ -215,10 +216,10 @@ export default function AssetDetailPage() {
       (location) => location.id === asset.locationId,
     )?.name ?? '—';
 
-  const aiNote =
-    aiNoteWorkOrdersQuery.data?.data.find((wo) => wo.aiNote)?.aiNote ??
-    aiNoteNotificationsQuery.data?.data.find((n) => n.aiNote)?.aiNote ??
-    null;
+  const aiNote = selectActiveAiNote(
+    aiNoteWorkOrdersQuery.data?.data,
+    aiNoteNotificationsQuery.data?.data,
+  );
 
   const plans = plansQuery.data?.data ?? [];
   const completedWorkOrders = completedWorkOrdersQuery.data?.data ?? [];
