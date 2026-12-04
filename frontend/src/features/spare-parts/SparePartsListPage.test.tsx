@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { axe } from 'jest-axe';
@@ -197,5 +197,127 @@ describe('SparePartsListPage', () => {
     );
     expect(within(updatedRow).getByText('777')).toBeInTheDocument();
     expect(within(updatedRow).queryByText('55')).not.toBeInTheDocument();
+  });
+
+  it.each([['VIEWER'], ['TECHNICIAN']])(
+    'hides Edit for a %s (backend PATCH is ADMIN/SUPERVISOR only)',
+    async (role) => {
+      mockSession([role]);
+      await signIn({ accessToken: 'token', refreshToken: 'refresh' });
+
+      server.use(
+        http.get('/spare-parts', () =>
+          HttpResponse.json({
+            data: [makePart({ sku: 'EDIT-RBAC' })],
+            meta: { page: 1, limit: 20, total: 1, totalPages: 1 },
+          }),
+        ),
+      );
+
+      renderPage();
+
+      const row = await screen.findByRole(
+        'row',
+        { name: /EDIT-RBAC/ },
+        { timeout: 5000 },
+      );
+      expect(
+        within(row).queryByRole('button', { name: 'Edit' }),
+      ).not.toBeInTheDocument();
+    },
+  );
+
+  it.each([['ADMIN'], ['SUPERVISOR']])('offers Edit for a %s', async (role) => {
+    mockSession([role]);
+    await signIn({ accessToken: 'token', refreshToken: 'refresh' });
+
+    server.use(
+      http.get('/spare-parts', () =>
+        HttpResponse.json({
+          data: [makePart({ sku: 'EDIT-RBAC' })],
+          meta: { page: 1, limit: 20, total: 1, totalPages: 1 },
+        }),
+      ),
+    );
+
+    renderPage();
+
+    const row = await screen.findByRole(
+      'row',
+      { name: /EDIT-RBAC/ },
+      { timeout: 5000 },
+    );
+    expect(within(row).getByRole('button', { name: 'Edit' })).toBeVisible();
+  });
+
+  it('edits the reorder threshold, keeps the quantity, and refreshes the list with the server values (including the low-stock tag)', async () => {
+    const user = userEvent.setup();
+    mockSession(['SUPERVISOR']);
+    await signIn({ accessToken: 'token', refreshToken: 'refresh' });
+
+    const partId = 'sp-edit';
+    let current = makePart({
+      id: partId,
+      sku: 'PUMP-SEAL',
+      name: 'Pump seal',
+      quantityOnHand: 8,
+      reorderThreshold: 5,
+      isLowStock: false,
+    });
+    const patchBodies: unknown[] = [];
+
+    server.use(
+      http.get('/spare-parts', () =>
+        HttpResponse.json({
+          data: [current],
+          meta: { page: 1, limit: 20, total: 1, totalPages: 1 },
+        }),
+      ),
+      http.patch(`/spare-parts/${partId}`, async ({ request }) => {
+        const body = (await request.json()) as { reorderThreshold: number };
+        patchBodies.push(body);
+        current = {
+          ...current,
+          reorderThreshold: body.reorderThreshold,
+          // The server derives this flag; the client must not compute it.
+          isLowStock: current.quantityOnHand <= body.reorderThreshold,
+        };
+        return HttpResponse.json(current);
+      }),
+    );
+
+    renderPage();
+
+    const row = await screen.findByRole(
+      'row',
+      { name: /PUMP-SEAL/ },
+      { timeout: 5000 },
+    );
+    expect(within(row).queryByText('LOW STOCK')).not.toBeInTheDocument();
+
+    await user.click(within(row).getByRole('button', { name: 'Edit' }));
+    const dialog = await screen.findByRole('dialog', {
+      name: 'Edit PUMP-SEAL',
+    });
+    const threshold = within(dialog).getByLabelText('Reorder threshold');
+    expect(threshold).toHaveValue(5);
+    await user.clear(threshold);
+    await user.type(threshold, '12');
+    await user.click(
+      within(dialog).getByRole('button', { name: 'Save changes' }),
+    );
+
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument(),
+    );
+    expect(patchBodies).toEqual([{ reorderThreshold: 12 }]);
+
+    const updatedRow = await screen.findByRole('row', { name: /PUMP-SEAL/ });
+    await waitFor(() =>
+      expect(within(updatedRow).getByText('12')).toBeInTheDocument(),
+    );
+    // Quantity is untouched and the tag follows the server's recomputation.
+    expect(within(updatedRow).getByText('8')).toBeInTheDocument();
+    expect(within(updatedRow).getByText('LOW STOCK')).toBeInTheDocument();
   });
 });

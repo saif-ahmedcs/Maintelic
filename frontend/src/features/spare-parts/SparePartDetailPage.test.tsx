@@ -195,7 +195,7 @@ describe('SparePartDetailPage', () => {
     expect(screen.queryByText('OUT')).not.toBeInTheDocument();
   });
 
-  it('hides restock, adjust, and delete for a VIEWER', async () => {
+  it('hides restock, adjust, edit, and delete for a VIEWER', async () => {
     mockSession(['VIEWER']);
     await signIn({ accessToken: 'token', refreshToken: 'refresh' });
     mockSparePartEndpoints(makePart({}));
@@ -210,11 +210,27 @@ describe('SparePartDetailPage', () => {
       screen.queryByRole('button', { name: 'Adjust' }),
     ).not.toBeInTheDocument();
     expect(
+      screen.queryByRole('button', { name: 'Edit' }),
+    ).not.toBeInTheDocument();
+    expect(
       screen.queryByRole('button', { name: 'Delete' }),
     ).not.toBeInTheDocument();
   });
 
-  it('offers restock, adjust, and delete for a SUPERVISOR', async () => {
+  it('hides Edit for a TECHNICIAN', async () => {
+    mockSession(['TECHNICIAN']);
+    await signIn({ accessToken: 'token', refreshToken: 'refresh' });
+    mockSparePartEndpoints(makePart({}));
+
+    renderPage();
+
+    await screen.findByRole('heading', { name: 'Pump mechanical seal' });
+    expect(
+      screen.queryByRole('button', { name: 'Edit' }),
+    ).not.toBeInTheDocument();
+  });
+
+  it('offers restock, adjust, edit, and delete for a SUPERVISOR', async () => {
     mockSession(['SUPERVISOR']);
     await signIn({ accessToken: 'token', refreshToken: 'refresh' });
     mockSparePartEndpoints(makePart({}));
@@ -224,6 +240,7 @@ describe('SparePartDetailPage', () => {
     await screen.findByRole('heading', { name: 'Pump mechanical seal' });
     expect(screen.getByRole('button', { name: 'Restock' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Adjust' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Edit' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Delete' })).toBeInTheDocument();
   });
 
@@ -312,6 +329,129 @@ describe('SparePartDetailPage', () => {
       const newRow = await screen.findByRole('row', { name: /-3/ });
       expect(within(newRow).getByText('Adjustment')).toBeInTheDocument();
       expect(within(newRow).getByText('52')).toBeInTheDocument();
+    });
+  });
+
+  describe('Edit', () => {
+    it('updates the header and stats from the server response and leaves the quantity alone', async () => {
+      const user = userEvent.setup();
+      mockSession(['SUPERVISOR']);
+      await signIn({ accessToken: 'token', refreshToken: 'refresh' });
+
+      const part = makePart({
+        id: 'sp-edit',
+        quantityOnHand: 8,
+        reorderThreshold: 5,
+      });
+      let currentPart = part;
+      const patchBodies: unknown[] = [];
+
+      server.use(
+        http.get(`/spare-parts/${part.id}`, () =>
+          HttpResponse.json(currentPart),
+        ),
+        http.get(`/spare-parts/${part.id}/transactions`, () =>
+          HttpResponse.json(transactionsPage([])),
+        ),
+        http.patch(`/spare-parts/${part.id}`, async ({ request }) => {
+          const body = (await request.json()) as {
+            name?: string;
+            reorderThreshold?: number;
+          };
+          patchBodies.push(body);
+          currentPart = {
+            ...currentPart,
+            ...body,
+            isLowStock:
+              currentPart.quantityOnHand <=
+              (body.reorderThreshold ?? currentPart.reorderThreshold),
+          };
+          return HttpResponse.json(currentPart);
+        }),
+      );
+
+      renderPage(['/app/spare-parts/sp-edit']);
+
+      await screen.findByRole('heading', { name: 'Pump mechanical seal' });
+      expect(screen.queryByText('LOW STOCK')).not.toBeInTheDocument();
+
+      await user.click(screen.getByRole('button', { name: 'Edit' }));
+      const dialog = await screen.findByRole('dialog', {
+        name: 'Edit PUMP-SEAL',
+      });
+      const name = within(dialog).getByLabelText('Name');
+      await user.clear(name);
+      await user.type(name, 'Pump seal kit');
+      const threshold = within(dialog).getByLabelText('Reorder threshold');
+      await user.clear(threshold);
+      await user.type(threshold, '9');
+      await user.click(
+        within(dialog).getByRole('button', { name: 'Save changes' }),
+      );
+
+      await waitFor(() =>
+        expect(screen.queryByRole('dialog')).not.toBeInTheDocument(),
+      );
+      expect(patchBodies).toEqual([
+        { name: 'Pump seal kit', reorderThreshold: 9 },
+      ]);
+
+      await screen.findByRole('heading', { name: 'Pump seal kit' });
+      const thresholdStat = (await screen.findByText('Reorder threshold'))
+        .parentElement as HTMLElement;
+      await waitFor(() =>
+        expect(
+          within(thresholdStat).getByText(formatNumber(9)),
+        ).toBeInTheDocument(),
+      );
+      const onHandStat = (await screen.findByText('Quantity on hand'))
+        .parentElement as HTMLElement;
+      expect(within(onHandStat).getByText(formatNumber(8))).toBeInTheDocument();
+      expect(await screen.findByText('LOW STOCK')).toBeInTheDocument();
+    });
+
+    it('keeps in-progress edits when the part is refetched in the background', async () => {
+      const user = userEvent.setup();
+      mockSession(['SUPERVISOR']);
+      await signIn({ accessToken: 'token', refreshToken: 'refresh' });
+
+      const part = makePart({ id: 'sp-refetch' });
+      mockSparePartEndpoints(part);
+
+      const queryClient = new QueryClient({
+        defaultOptions: {
+          queries: { retry: false },
+          mutations: { retry: false },
+        },
+      });
+      render(
+        <QueryClientProvider client={queryClient}>
+          <MemoryRouter initialEntries={['/app/spare-parts/sp-refetch']}>
+            <Routes>
+              <Route
+                path="/app/spare-parts/:id"
+                element={<SparePartDetailPage />}
+              />
+            </Routes>
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+
+      await screen.findByRole('heading', { name: 'Pump mechanical seal' });
+      await user.click(screen.getByRole('button', { name: 'Edit' }));
+      const dialog = await screen.findByRole('dialog');
+      const threshold = within(dialog).getByLabelText('Reorder threshold');
+      await user.clear(threshold);
+      await user.type(threshold, '33');
+
+      // A background refetch hands the page a brand-new part object.
+      await queryClient.invalidateQueries({
+        queryKey: ['spare-parts', 'detail', 'sp-refetch'],
+      });
+
+      expect(within(dialog).getByLabelText('Reorder threshold')).toHaveValue(
+        33,
+      );
     });
   });
 

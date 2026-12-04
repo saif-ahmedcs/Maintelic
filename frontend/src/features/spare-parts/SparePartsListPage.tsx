@@ -18,6 +18,7 @@ import { formatCurrency, formatNumber } from '../../lib/format';
 import { deleteSparePart, listSpareParts, type SparePart } from './api';
 import { AdjustSparePartDialog } from './AdjustSparePartDialog';
 import { CreateSparePartDialog } from './CreateSparePartDialog';
+import { EditSparePartDialog } from './EditSparePartDialog';
 import { RestockSparePartDialog } from './RestockSparePartDialog';
 
 const DEFAULT_SORT_BY = 'part.sku';
@@ -47,6 +48,7 @@ export default function SparePartsListPage() {
   const [searchParams, setSearchParams] = useSearchParams();
 
   const [createOpen, setCreateOpen] = useState(false);
+  const [editTarget, setEditTarget] = useState<SparePart | null>(null);
   const [restockTarget, setRestockTarget] = useState<SparePart | null>(null);
   const [adjustTarget, setAdjustTarget] = useState<SparePart | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<SparePart | null>(null);
@@ -166,16 +168,27 @@ export default function SparePartsListPage() {
             </>
           )}
           {can.manageSpareParts(roles) && (
-            <Button
-              variant="ghost"
-              onClick={(event) => {
-                event.stopPropagation();
-                setDeleteError(null);
-                setDeleteTarget(row);
-              }}
-            >
-              Delete
-            </Button>
+            <>
+              <Button
+                variant="ghost"
+                onClick={(event) => {
+                  event.stopPropagation();
+                  setEditTarget(row);
+                }}
+              >
+                Edit
+              </Button>
+              <Button
+                variant="ghost"
+                onClick={(event) => {
+                  event.stopPropagation();
+                  setDeleteError(null);
+                  setDeleteTarget(row);
+                }}
+              >
+                Delete
+              </Button>
+            </>
           )}
         </div>
       ),
@@ -251,6 +264,12 @@ export default function SparePartsListPage() {
       <CreateSparePartDialog
         open={createOpen}
         onClose={() => setCreateOpen(false)}
+      />
+
+      <EditSparePartDialog
+        open={Boolean(editTarget)}
+        onClose={() => setEditTarget(null)}
+        part={editTarget}
       />
 
       <RestockSparePartDialog

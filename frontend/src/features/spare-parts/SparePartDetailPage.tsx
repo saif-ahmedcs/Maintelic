@@ -17,6 +17,7 @@ import { can } from '../../lib/auth/roles';
 import { useSession } from '../../lib/auth/session';
 import { formatCurrency, formatDateTime, formatNumber } from '../../lib/format';
 import { AdjustSparePartDialog } from './AdjustSparePartDialog';
+import { EditSparePartDialog } from './EditSparePartDialog';
 import { RestockSparePartDialog } from './RestockSparePartDialog';
 import {
   deleteSparePart,
@@ -59,6 +60,7 @@ export default function SparePartDetailPage() {
   const roles = user?.roles ?? [];
   const [searchParams, setSearchParams] = useSearchParams();
 
+  const [editOpen, setEditOpen] = useState(false);
   const [restockOpen, setRestockOpen] = useState(false);
   const [adjustOpen, setAdjustOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
@@ -235,15 +237,20 @@ export default function SparePartDetailPage() {
               </>
             )}
             {canDelete && (
-              <Button
-                variant="ghost"
-                onClick={() => {
-                  setDeleteError(null);
-                  setDeleteOpen(true);
-                }}
-              >
-                Delete
-              </Button>
+              <>
+                <Button variant="ghost" onClick={() => setEditOpen(true)}>
+                  Edit
+                </Button>
+                <Button
+                  variant="ghost"
+                  onClick={() => {
+                    setDeleteError(null);
+                    setDeleteOpen(true);
+                  }}
+                >
+                  Delete
+                </Button>
+              </>
             )}
           </div>
         )}
@@ -272,6 +279,12 @@ export default function SparePartDetailPage() {
           </>
         )}
       </div>
+
+      <EditSparePartDialog
+        open={editOpen}
+        onClose={() => setEditOpen(false)}
+        part={part}
+      />
 
       <RestockSparePartDialog
         open={restockOpen}

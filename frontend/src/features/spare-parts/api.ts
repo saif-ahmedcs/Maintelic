@@ -76,6 +76,24 @@ export async function createSparePart(
   return sparePartSchema.parse(data);
 }
 
+export interface UpdateSparePartInput {
+  name?: string;
+  reorderThreshold?: number;
+  unitCost?: number;
+}
+
+/** PATCH /spare-parts/:id (ADMIN, SUPERVISOR) */
+export async function updateSparePart(
+  id: string,
+  input: UpdateSparePartInput,
+): Promise<SparePart> {
+  const data = await request<unknown>(`/spare-parts/${id}`, {
+    method: 'PATCH',
+    body: input,
+  });
+  return sparePartSchema.parse(data);
+}
+
 // Restock/adjust both return { sparePart, transaction }
 const stockChangeResponseSchema = z.object({
   sparePart: sparePartSchema,
