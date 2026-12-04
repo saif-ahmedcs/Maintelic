@@ -27,6 +27,7 @@ import {
 } from '../work-orders/work-order-lifecycle';
 import { Role, RoleName } from './entities/role.entity';
 import { User } from './entities/user.entity';
+import { lockActiveAdminSet } from './last-active-admin-lock';
 import {
   hasWorkOrderAssigneeRole,
   WORK_ORDER_ASSIGNEE_ROLES,
@@ -178,6 +179,10 @@ export class UsersService {
     actor: RequestUser,
   ): Promise<UpdatedProfile> {
     return this.dataSource.transaction(async (manager) => {
+      if (dto.active === false) {
+        await lockActiveAdminSet(manager);
+      }
+
       const user = await this.findUserForUpdate(manager, id);
       if (!user) {
         throw new NotFoundException(`User ${id} not found`);
@@ -267,6 +272,10 @@ export class UsersService {
     actor: RequestUser,
   ): Promise<User> {
     return this.dataSource.transaction(async (manager) => {
+      if (!dto.roles.includes(RoleName.ADMIN)) {
+        await lockActiveAdminSet(manager);
+      }
+
       const user = await this.findUserForUpdate(manager, id);
       if (!user) {
         throw new NotFoundException(`User ${id} not found`);
@@ -380,7 +389,7 @@ export class UsersService {
     return roles;
   }
 
-  /* Guard */
+  /* Guard. */
   private async assertNotLastActiveAdmin(
     manager: EntityManager,
     user: User,

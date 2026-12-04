@@ -6,6 +6,10 @@ import {
   WorkOrderStatus,
 } from '../work-orders/entities/work-order.entity';
 import { RoleName } from './entities/role.entity';
+import {
+  ADMIN_SET_LOCK_KEY,
+  ADMIN_SET_LOCK_NAMESPACE,
+} from './last-active-admin-lock';
 import { UsersService } from './users.service';
 
 describe('UsersService', () => {
@@ -22,6 +26,7 @@ describe('UsersService', () => {
     find: jest.Mock;
     createQueryBuilder: jest.Mock;
     getRepository: jest.Mock;
+    query: jest.Mock;
   };
   let refreshTokenRepo: { update: jest.Mock };
   let dataSource: { transaction: jest.Mock };
@@ -64,6 +69,8 @@ describe('UsersService', () => {
       ),
       createQueryBuilder: jest.fn(),
       getRepository: jest.fn(() => refreshTokenRepo),
+      // Raw SQL: only the admin-set advisory lock goes through this.
+      query: jest.fn(async () => []),
     };
     dataSource = { transaction: jest.fn((cb) => cb(manager)) };
     auditService = { record: jest.fn(async () => ({})) };
@@ -573,6 +580,168 @@ describe('UsersService', () => {
           after: { roles: [RoleName.SUPERVISOR] },
         }),
       );
+    });
+  });
+
+  describe('last-active-admin lock (P2-2)', () => {
+    const LOCK_SQL = 'SELECT pg_advisory_xact_lock($1::int4, $2::int4)';
+    const lockCalls = () =>
+      manager.query.mock.calls.filter(([sql]) => sql === LOCK_SQL);
+    const rowLockCall = () =>
+      manager.findOne.mock.calls.find(
+        ([, options]) => options?.lock?.mode === 'pessimistic_write',
+      );
+
+    function orderOf(mock: jest.Mock, callIndex = 0) {
+      return mock.mock.invocationCallOrder[callIndex];
+    }
+
+    const activeAdmin = () => ({
+      id: 'admin-1',
+      name: 'Admin',
+      isActive: true,
+      roles: [adminRole],
+    });
+
+    it('acquires the advisory lock with the shared two-int key when deactivating', async () => {
+      manager.findOne.mockResolvedValue(activeAdmin());
+      mockCountQuery(1);
+
+      await service.updateProfile('admin-1', { active: false } as any, actor);
+
+      expect(manager.query).toHaveBeenCalledWith(LOCK_SQL, [
+        ADMIN_SET_LOCK_NAMESPACE,
+        ADMIN_SET_LOCK_KEY,
+      ]);
+      expect(lockCalls()).toHaveLength(1);
+    });
+
+    it('takes the admin-set lock BEFORE the target user row lock on deactivation', async () => {
+      manager.findOne.mockResolvedValue(activeAdmin());
+      mockCountQuery(1);
+
+      await service.updateProfile('admin-1', { active: false } as any, actor);
+
+      expect(orderOf(manager.query)).toBeLessThan(orderOf(manager.findOne));
+      expect(rowLockCall()).toBeDefined();
+    });
+
+    it('takes the admin-set lock BEFORE the target user row lock on a role change without ADMIN', async () => {
+      manager.findOne.mockResolvedValue(activeAdmin());
+      manager.find.mockResolvedValue([viewerRole]);
+      mockCountQuery(1);
+
+      await service.updateRoles(
+        'admin-1',
+        { roles: [RoleName.VIEWER] } as any,
+        actor,
+      );
+
+      expect(lockCalls()).toHaveLength(1);
+      expect(orderOf(manager.query)).toBeLessThan(orderOf(manager.findOne));
+    });
+
+    it('takes the lock before the guard counts the remaining admins', async () => {
+      manager.findOne.mockResolvedValue(activeAdmin());
+      mockCountQuery(1);
+
+      await service.updateProfile('admin-1', { active: false } as any, actor);
+
+      expect(orderOf(manager.query)).toBeLessThan(
+        orderOf(manager.createQueryBuilder),
+      );
+    });
+
+    it('still holds the lock (taken first) when the guard rejects the last admin', async () => {
+      manager.findOne.mockResolvedValue(activeAdmin());
+      mockCountQuery(0);
+
+      await expect(
+        service.updateProfile('admin-1', { active: false } as any, actor),
+      ).rejects.toThrow(ConflictException);
+
+      expect(lockCalls()).toHaveLength(1);
+      expect(manager.save).not.toHaveBeenCalled();
+    });
+
+    it('takes the lock for a non-admin deactivation request too, because the role is unknown until the row is locked', async () => {
+      manager.findOne.mockResolvedValue({
+        id: 'user-1',
+        isActive: true,
+        roles: [viewerRole],
+      });
+
+      await service.updateProfile('user-1', { active: false } as any, actor);
+
+      expect(lockCalls()).toHaveLength(1);
+      expect(manager.createQueryBuilder).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['a name-only update', { name: 'Renamed' }],
+      ['a reactivation', { active: true }],
+      ['a name update with reactivation', { name: 'Renamed', active: true }],
+    ])('does not take the lock for %s', async (_label, dto) => {
+      manager.findOne.mockResolvedValue({
+        id: 'admin-1',
+        name: 'Admin',
+        isActive: true,
+        roles: [adminRole],
+      });
+
+      await service.updateProfile('admin-1', dto as any, actor);
+
+      expect(lockCalls()).toHaveLength(0);
+    });
+
+    it('does not take the lock when the new role set keeps ADMIN', async () => {
+      manager.findOne.mockResolvedValue(activeAdmin());
+      manager.find.mockResolvedValue([adminRole, supervisorRole]);
+
+      await service.updateRoles(
+        'admin-1',
+        { roles: [RoleName.ADMIN, RoleName.SUPERVISOR] } as any,
+        actor,
+      );
+
+      expect(lockCalls()).toHaveLength(0);
+    });
+
+    it('does not take the lock for createUser or resetPassword', async () => {
+      manager.findOne.mockResolvedValueOnce(null);
+      manager.find.mockResolvedValueOnce([adminRole]);
+      await service.createUser(
+        {
+          email: 'new@example.com',
+          name: 'New',
+          roles: [RoleName.ADMIN],
+        } as any,
+        actor,
+      );
+
+      manager.findOne.mockResolvedValueOnce({ id: 'user-1', roles: [] });
+      await service.resetPassword('user-1', actor);
+
+      expect(lockCalls()).toHaveLength(0);
+    });
+
+    it('releases nothing and audits nothing when the guard rejects after taking the lock', async () => {
+      manager.findOne.mockResolvedValue(activeAdmin());
+      manager.find.mockResolvedValue([viewerRole]);
+      mockCountQuery(0);
+
+      await expect(
+        service.updateRoles(
+          'admin-1',
+          { roles: [RoleName.VIEWER] } as any,
+          actor,
+        ),
+      ).rejects.toThrow(ConflictException);
+
+      expect(auditService.record).not.toHaveBeenCalled();
+      expect(
+        manager.find.mock.calls.some(([entity]) => entity === WorkOrder),
+      ).toBe(false);
     });
   });
 
