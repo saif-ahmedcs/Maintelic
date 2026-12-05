@@ -4,7 +4,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { DataSource, Repository } from 'typeorm';
+import { DataSource, EntityManager, Repository } from 'typeorm';
 import { AuditService } from '../audit/audit.service';
 import { RequestUser } from '../auth/interfaces/request-user.interface';
 import { paginate, PaginatedResult } from '../common/pagination/paginate';
@@ -105,6 +105,11 @@ export class LocationsService {
           throw new BadRequestException('A location cannot be its own parent');
         }
         if (dto.parentLocationId !== null) {
+          await manager.findOne(Plant, {
+            where: { id: location.plantId },
+            lock: { mode: 'pessimistic_write' },
+          });
+
           const parent = await manager.findOneBy(Location, {
             id: dto.parentLocationId,
           });
@@ -118,6 +123,7 @@ export class LocationsService {
               'Parent location must belong to the same plant',
             );
           }
+          await this.assertNotDescendant(manager, id, parent);
         }
       }
 
@@ -146,6 +152,27 @@ export class LocationsService {
 
       return saved;
     });
+  }
+
+  private async assertNotDescendant(
+    manager: EntityManager,
+    locationId: string,
+    proposedParent: Location,
+  ): Promise<void> {
+    const visited = new Set<string>();
+    let cursor: Location | null = proposedParent;
+    while (cursor) {
+      if (cursor.id === locationId) {
+        throw new BadRequestException(
+          'A location cannot be moved under one of its own descendants',
+        );
+      }
+      if (visited.has(cursor.id)) return;
+      visited.add(cursor.id);
+      cursor = cursor.parentLocationId
+        ? await manager.findOneBy(Location, { id: cursor.parentLocationId })
+        : null;
+    }
   }
 
   async remove(id: string, actor: RequestUser): Promise<void> {

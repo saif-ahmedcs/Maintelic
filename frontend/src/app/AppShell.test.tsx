@@ -10,6 +10,7 @@ import { signIn, signOut } from '../lib/auth/session';
 import { AppShell } from './AppShell';
 import AlertsPage from '../features/alerts/AlertsPage';
 import OverviewPage from '../features/overview/OverviewPage';
+import PlansListPage from '../features/plans/PlansListPage';
 import type { Notification } from '../features/alerts/api';
 
 function mockSession(roles: string[]) {
@@ -248,6 +249,114 @@ describe('AppShell nav — Asset types item follows manageAssetTypes', () => {
     async (role) => {
       const nav = await renderShellAs(role);
       expect(within(nav).queryByText('ASSET TYPES')).not.toBeInTheDocument();
+    },
+  );
+});
+
+describe('AppShell nav — Plans item (maintenance plans entry point)', () => {
+  const emptyPage = {
+    data: [],
+    meta: { page: 1, limit: 20, total: 0, totalPages: 0 },
+  };
+
+  async function renderShellAs(role: string, initialPath = '/') {
+    mockSession([role]);
+    await signIn({ accessToken: 'token', refreshToken: 'refresh' });
+    server.use(
+      http.get('/notifications', () => HttpResponse.json(emptyPage)),
+      http.get('/assets', () => HttpResponse.json(emptyPage)),
+      http.get('/maintenance-plans', () => HttpResponse.json(emptyPage)),
+    );
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={[initialPath]}>
+          <Routes>
+            <Route element={<AppShell />}>
+              <Route path="/" element={<p>Home content</p>} />
+              <Route path="/plans" element={<PlansListPage />} />
+              <Route path="/plans/:id" element={<p>Plan detail content</p>} />
+            </Route>
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    return screen.findByRole('navigation', { name: 'Main' });
+  }
+
+  // Reading plans is open to every signed-in role (the backend GET endpoints
+  // and the /plans route have no role gate), so the entry is not role-guarded.
+  it.each([['ADMIN'], ['SUPERVISOR'], ['TECHNICIAN'], ['VIEWER']])(
+    'shows the PLANS nav item, linking to /plans, for a %s',
+    async (role) => {
+      const nav = await renderShellAs(role);
+      expect(within(nav).getByRole('link', { name: 'PLANS' })).toHaveAttribute(
+        'href',
+        '/plans',
+      );
+    },
+  );
+
+  it('marks PLANS as the current page on the list and on a plan detail page', async () => {
+    const nav = await renderShellAs('SUPERVISOR', '/plans/plan-1');
+    expect(within(nav).getByRole('link', { name: 'PLANS' })).toHaveAttribute(
+      'aria-current',
+      'page',
+    );
+    expect(
+      within(nav).getByRole('link', { name: 'ASSETS' }),
+    ).not.toHaveAttribute('aria-current');
+  });
+
+  it('does not mark PLANS as current on other pages', async () => {
+    const nav = await renderShellAs('SUPERVISOR', '/');
+    expect(
+      within(nav).getByRole('link', { name: 'PLANS' }),
+    ).not.toHaveAttribute('aria-current');
+  });
+
+  it('is also offered in the mobile menu', async () => {
+    const user = userEvent.setup();
+    await renderShellAs('VIEWER');
+
+    await user.click(screen.getByRole('button', { name: 'Open menu' }));
+
+    const navs = await screen.findAllByRole('navigation', { name: 'Main' });
+    expect(navs).toHaveLength(2);
+    for (const nav of navs) {
+      expect(within(nav).getByRole('link', { name: 'PLANS' })).toHaveAttribute(
+        'href',
+        '/plans',
+      );
+    }
+  });
+
+  async function openPlansFromNav(role: string) {
+    const user = userEvent.setup();
+    const nav = await renderShellAs(role);
+    await user.click(within(nav).getByRole('link', { name: 'PLANS' }));
+    await screen.findByRole('heading', { name: 'Maintenance plans', level: 1 });
+  }
+
+  it.each([['ADMIN'], ['SUPERVISOR']])(
+    'opens the plans page from the nav with Create plan available to a %s',
+    async (role) => {
+      await openPlansFromNav(role);
+      expect(
+        screen.getByRole('button', { name: 'Create plan' }),
+      ).toBeInTheDocument();
+    },
+  );
+
+  it.each([['TECHNICIAN'], ['VIEWER']])(
+    'opens the plans page from the nav read-only for a %s, without Create plan',
+    async (role) => {
+      await openPlansFromNav(role);
+      expect(
+        screen.queryByRole('button', { name: 'Create plan' }),
+      ).not.toBeInTheDocument();
     },
   );
 });

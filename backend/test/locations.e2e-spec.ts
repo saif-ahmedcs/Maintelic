@@ -4,6 +4,8 @@ import request from 'supertest';
 import { App } from 'supertest/types';
 import { DataSource } from 'typeorm';
 import { AppModule } from './../src/app.module';
+import { LocationsService } from './../src/locations/locations.service';
+import { User } from './../src/users/entities/user.entity';
 import { RoleName } from './../src/users/entities/role.entity';
 import { registerAndLogin } from './utils/register-and-login';
 
@@ -11,6 +13,7 @@ describe('Locations (e2e)', () => {
   let app: INestApplication<App>;
   let dataSource: DataSource;
   let adminToken: string;
+  let adminEmail: string;
   let viewerToken: string;
   let plantAId: string;
   let plantBId: string;
@@ -31,12 +34,12 @@ describe('Locations (e2e)', () => {
     dataSource = moduleFixture.get(DataSource);
     await app.init();
 
-    adminToken = (
-      await registerAndLogin(app, dataSource, {
-        role: RoleName.ADMIN,
-        emailPrefix: 'locations-e2e-admin',
-      })
-    ).accessToken;
+    const admin = await registerAndLogin(app, dataSource, {
+      role: RoleName.ADMIN,
+      emailPrefix: 'locations-e2e-admin',
+    });
+    adminToken = admin.accessToken;
+    adminEmail = admin.email;
     viewerToken = (
       await registerAndLogin(app, dataSource, {
         emailPrefix: 'locations-e2e-viewer',
@@ -162,6 +165,141 @@ describe('Locations (e2e)', () => {
       .set('Authorization', `Bearer ${adminToken}`)
       .send({ parentLocationId: createRes.body.id })
       .expect(400);
+  });
+
+  describe('hierarchy cycles on update', () => {
+    async function createLocation(
+      name: string,
+      parentLocationId?: string,
+      plantId = plantAId,
+    ): Promise<string> {
+      const res = await request(app.getHttpServer())
+        .post('/locations')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ plantId, name, ...(parentLocationId && { parentLocationId }) })
+        .expect(201);
+      return res.body.id;
+    }
+
+    function patch(id: string, body: Record<string, unknown>) {
+      return request(app.getHttpServer())
+        .patch(`/locations/${id}`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send(body);
+    }
+
+    async function getLocation(id: string) {
+      const res = await request(app.getHttpServer())
+        .get(`/locations/${id}`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .expect(200);
+      return res.body;
+    }
+
+    it('rejects an indirect cycle and leaves the whole hierarchy unchanged', async () => {
+      const tag = `cycle-${Date.now()}`;
+      const root = await createLocation(`${tag} root`);
+      const child = await createLocation(`${tag} child`, root);
+      const grandchild = await createLocation(`${tag} grandchild`, child);
+
+      for (const descendant of [child, grandchild]) {
+        const res = await patch(root, {
+          name: `${tag} renamed`,
+          parentLocationId: descendant,
+        }).expect(400);
+        expect(res.body.message).toBe(
+          'A location cannot be moved under one of its own descendants',
+        );
+      }
+
+      expect(await getLocation(root)).toMatchObject({
+        name: `${tag} root`,
+        parentLocationId: null,
+      });
+      expect(await getLocation(child)).toMatchObject({
+        parentLocationId: root,
+      });
+      expect(await getLocation(grandchild)).toMatchObject({
+        parentLocationId: child,
+      });
+    });
+
+    it('allows moving a location under an unrelated location, and under an ancestor', async () => {
+      const tag = `valid-${Date.now()}`;
+      const root = await createLocation(`${tag} root`);
+      const child = await createLocation(`${tag} child`, root);
+      const grandchild = await createLocation(`${tag} grandchild`, child);
+      const other = await createLocation(`${tag} other`);
+
+      const moved = await patch(grandchild, {
+        parentLocationId: other,
+      }).expect(200);
+      expect(moved.body.parentLocationId).toBe(other);
+
+      const lifted = await patch(grandchild, {
+        parentLocationId: root,
+      }).expect(200);
+      expect(lifted.body.parentLocationId).toBe(root);
+    });
+
+    it('rejects a parent from another plant on update and changes nothing', async () => {
+      const tag = `xplant-${Date.now()}`;
+      const location = await createLocation(`${tag} location`);
+      const foreign = await createLocation(
+        `${tag} foreign`,
+        undefined,
+        plantBId,
+      );
+
+      await patch(location, {
+        name: `${tag} renamed`,
+        parentLocationId: foreign,
+      }).expect(400);
+
+      expect(await getLocation(location)).toMatchObject({
+        name: `${tag} location`,
+        parentLocationId: null,
+      });
+    });
+
+    it('cannot be tricked into a cycle by concurrent opposite moves', async () => {
+      const service = app.get(LocationsService);
+      const admin = await dataSource
+        .getRepository(User)
+        .findOneByOrFail({ email: adminEmail });
+      const actor = {
+        id: admin.id,
+        email: admin.email,
+        roles: [RoleName.ADMIN],
+      };
+
+      const pairs = 10;
+      for (let i = 0; i < pairs; i++) {
+        const tag = `race-${i}-${Date.now()}`;
+        const a = await service.create(
+          { plantId: plantAId, name: `${tag} a` },
+          actor,
+        );
+        const b = await service.create(
+          { plantId: plantAId, name: `${tag} b` },
+          actor,
+        );
+
+        const results = await Promise.allSettled([
+          service.update(a.id, { parentLocationId: b.id }, actor),
+          service.update(b.id, { parentLocationId: a.id }, actor),
+        ]);
+
+        expect(results.map((result) => result.status).sort()).toEqual([
+          'fulfilled',
+          'rejected',
+        ]);
+        const [locA, locB] = [await getLocation(a.id), await getLocation(b.id)];
+        expect(
+          (locA.parentLocationId === b.id) !== (locB.parentLocationId === a.id),
+        ).toBe(true);
+      }
+    });
   });
 
   it('allows detaching a location from its parent via parentLocationId: null', async () => {
