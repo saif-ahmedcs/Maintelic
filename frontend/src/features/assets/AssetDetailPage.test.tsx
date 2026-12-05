@@ -448,4 +448,217 @@ describe('AssetDetailPage', () => {
       ]);
     });
   });
+  describe('editing an asset', () => {
+    const PLANTS = {
+      data: [{ id: 'plant-1', name: 'North Plant', address: null }],
+      meta: { page: 1, limit: 100, total: 1, totalPages: 1 },
+    };
+
+    /** The detail endpoint serves `current`, and PATCH merges into it. */
+    function mockEditableAsset(initial: Asset) {
+      const state = {
+        current: initial,
+        plantRequests: 0,
+        patchBodies: [] as unknown[],
+      };
+      mockAssetDetailEndpoints(initial);
+      server.use(
+        http.get('/assets/asset-1', () => HttpResponse.json(state.current)),
+        http.get('/plants', () => {
+          state.plantRequests += 1;
+          return HttpResponse.json(PLANTS);
+        }),
+        http.patch('/assets/asset-1', async ({ request }) => {
+          const body = (await request.json()) as Partial<Asset>;
+          state.patchBodies.push(body);
+          state.current = { ...state.current, ...body };
+          return HttpResponse.json(state.current);
+        }),
+      );
+      return state;
+    }
+
+    it('shows manufacturer, model and installed date to every role', async () => {
+      mockSession(['VIEWER']);
+      await signIn({ accessToken: 'token', refreshToken: 'refresh' });
+      mockAssetDetailEndpoints(
+        makeAsset({ installedAt: '2024-01-15T00:00:00.000Z' }),
+      );
+      renderPage();
+
+      await screen.findByRole('heading', { name: 'PUMP-01' });
+      expect(await screen.findByText('Grundfos')).toBeInTheDocument();
+      expect(screen.getByText('CR 15')).toBeInTheDocument();
+      expect(screen.getByText('15 Jan 2024')).toBeInTheDocument();
+    });
+
+    it('shows a dash for details the asset does not have', async () => {
+      mockSession(['VIEWER']);
+      await signIn({ accessToken: 'token', refreshToken: 'refresh' });
+      mockAssetDetailEndpoints(
+        makeAsset({ manufacturer: null, model: null, installedAt: null }),
+      );
+      renderPage();
+
+      await screen.findByRole('heading', { name: 'PUMP-01' });
+      const dashes = await screen.findAllByText('—');
+      expect(dashes.filter((node) => node.tagName === 'DD')).toHaveLength(3);
+    });
+
+    it.each(['ADMIN', 'SUPERVISOR'])('offers Edit to a %s', async (role) => {
+      mockSession([role]);
+      await signIn({ accessToken: 'token', refreshToken: 'refresh' });
+      mockAssetDetailEndpoints(makeAsset({}));
+      renderPage();
+
+      await screen.findByRole('heading', { name: 'PUMP-01' });
+      expect(
+        await screen.findByRole('button', { name: 'Edit' }),
+      ).toBeInTheDocument();
+    });
+
+    it.each(['TECHNICIAN', 'VIEWER'])(
+      'does not offer Edit to a %s',
+      async (role) => {
+        mockSession([role]);
+        await signIn({ accessToken: 'token', refreshToken: 'refresh' });
+        mockAssetDetailEndpoints(makeAsset({}));
+        renderPage();
+
+        await screen.findByRole('heading', { name: 'PUMP-01' });
+        await screen.findByText('No maintenance plans for this asset.');
+        expect(
+          screen.queryByRole('button', { name: 'Edit' }),
+        ).not.toBeInTheDocument();
+      },
+    );
+
+    it('loads the plant and option lists only once Edit is opened', async () => {
+      const user = userEvent.setup();
+      mockSession(['SUPERVISOR']);
+      await signIn({ accessToken: 'token', refreshToken: 'refresh' });
+      const state = mockEditableAsset(makeAsset({}));
+      renderPage();
+
+      await screen.findByRole('heading', { name: 'PUMP-01' });
+      expect(state.plantRequests).toBe(0);
+
+      await user.click(await screen.findByRole('button', { name: 'Edit' }));
+      await screen.findByRole('dialog', { name: 'Edit PUMP-01' });
+
+      await waitFor(() => expect(state.plantRequests).toBe(1));
+      expect(await screen.findByText('Plant: North Plant')).toBeInTheDocument();
+    });
+
+    it('saves an edit, refreshes the page and confirms it', async () => {
+      const user = userEvent.setup();
+      mockSession(['SUPERVISOR']);
+      await signIn({ accessToken: 'token', refreshToken: 'refresh' });
+      const state = mockEditableAsset(makeAsset({}));
+      renderPage();
+
+      await screen.findByRole('heading', { name: 'PUMP-01' });
+      await user.click(await screen.findByRole('button', { name: 'Edit' }));
+      await screen.findByRole('dialog', { name: 'Edit PUMP-01' });
+
+      const tag = screen.getByLabelText('Tag');
+      await user.clear(tag);
+      await user.type(tag, 'PUMP-02');
+      const manufacturer = screen.getByLabelText('Manufacturer');
+      await user.clear(manufacturer);
+      await user.type(manufacturer, 'KSB');
+      await user.click(screen.getByRole('button', { name: 'Save changes' }));
+
+      expect(
+        await screen.findByRole('heading', { name: 'PUMP-02' }),
+      ).toBeInTheDocument();
+      expect(await screen.findByText('KSB')).toBeInTheDocument();
+      expect(screen.getByRole('status')).toHaveTextContent('PUMP-02 updated.');
+      await waitFor(() =>
+        expect(screen.queryByRole('dialog')).not.toBeInTheDocument(),
+      );
+      expect(state.patchBodies).toEqual([
+        { tag: 'PUMP-02', manufacturer: 'KSB' },
+      ]);
+    });
+
+    it('keeps the dialog open with the error when the tag is taken', async () => {
+      const user = userEvent.setup();
+      mockSession(['SUPERVISOR']);
+      await signIn({ accessToken: 'token', refreshToken: 'refresh' });
+      mockEditableAsset(makeAsset({}));
+      server.use(
+        http.patch('/assets/asset-1', () =>
+          HttpResponse.json(
+            {
+              statusCode: 409,
+              error: 'Conflict',
+              message: 'A record with these details already exists',
+            },
+            { status: 409 },
+          ),
+        ),
+      );
+      renderPage();
+
+      await screen.findByRole('heading', { name: 'PUMP-01' });
+      await user.click(await screen.findByRole('button', { name: 'Edit' }));
+      const tag = await screen.findByLabelText('Tag');
+      await user.clear(tag);
+      await user.type(tag, 'PUMP-02');
+      await user.click(screen.getByRole('button', { name: 'Save changes' }));
+
+      expect(
+        await screen.findByText('An asset with this tag already exists.'),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByRole('dialog', { name: 'Edit PUMP-01' }),
+      ).toBeVisible();
+      expect(
+        screen.getByRole('heading', { name: 'PUMP-01' }),
+      ).toBeInTheDocument();
+      expect(screen.queryByText('PUMP-02 updated.')).not.toBeInTheDocument();
+    });
+
+    it('still allows editing details of a decommissioned asset but never its status', async () => {
+      const user = userEvent.setup();
+      mockSession(['SUPERVISOR']);
+      await signIn({ accessToken: 'token', refreshToken: 'refresh' });
+      const state = mockEditableAsset(makeAsset({ status: 'DECOMMISSIONED' }));
+      renderPage();
+
+      await screen.findByRole('heading', { name: 'PUMP-01' });
+      expect(screen.queryByLabelText('Change status')).not.toBeInTheDocument();
+
+      await user.click(await screen.findByRole('button', { name: 'Edit' }));
+      const dialog = await screen.findByRole('dialog', {
+        name: 'Edit PUMP-01',
+      });
+      expect(dialog).toHaveTextContent(/decommissioned is permanent/i);
+
+      const model = screen.getByLabelText('Model');
+      await user.clear(model);
+      await user.type(model, 'CR 20');
+      await user.click(screen.getByRole('button', { name: 'Save changes' }));
+
+      await waitFor(() =>
+        expect(state.patchBodies).toEqual([{ model: 'CR 20' }]),
+      );
+      expect(state.current.status).toBe('DECOMMISSIONED');
+    });
+
+    it('has no axe violations with the edit dialog open (17.1)', async () => {
+      const user = userEvent.setup();
+      mockSession(['SUPERVISOR']);
+      await signIn({ accessToken: 'token', refreshToken: 'refresh' });
+      mockEditableAsset(makeAsset({}));
+      const { container } = renderPage();
+
+      await screen.findByRole('heading', { name: 'PUMP-01' });
+      await user.click(await screen.findByRole('button', { name: 'Edit' }));
+      await screen.findByRole('dialog', { name: 'Edit PUMP-01' });
+      await screen.findByText('Plant: North Plant');
+      expect(await axe(container)).toHaveNoViolations();
+    });
+  });
 });

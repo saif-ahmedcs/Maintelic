@@ -113,3 +113,26 @@ export async function createAsset(input: CreateAssetInput): Promise<Asset> {
   });
   return assetSchema.parse(data);
 }
+
+/* body of PATCH /assets/:id (UpdateAssetDto) */
+export interface UpdateAssetInput {
+  assetTypeId?: string;
+  locationId?: string;
+  tag?: string;
+  manufacturer?: string | null;
+  model?: string | null;
+  criticality?: AssetCriticality;
+  installedAt?: string;
+}
+
+/** PATCH /assets/:id (ADMIN, SUPERVISOR) */
+export async function updateAsset(
+  id: string,
+  input: UpdateAssetInput,
+): Promise<Asset> {
+  const data = await request<unknown>(`/assets/${id}`, {
+    method: 'PATCH',
+    body: input,
+  });
+  return assetSchema.parse(data);
+}

@@ -31,6 +31,9 @@ import {
   type AssetStatus,
 } from './api';
 import { selectActiveAiNote } from './activeDiagnosticNote';
+import { EditAssetDialog } from './EditAssetDialog';
+import { formatInstalledDate } from './editAsset';
+import { useAssetFormOptions } from './useAssetFormOptions';
 
 const REFERENCE_STALE_TIME = 5 * 60_000;
 const AI_NOTE_PROBE_LIMIT = 5;
@@ -66,8 +69,15 @@ export default function AssetDetailPage() {
   const queryClient = useQueryClient();
   const { user } = useSession();
   const roles = user?.roles ?? [];
+  const canManage = can.manageAssets(roles);
   const [statusError, setStatusError] = useState<string | null>(null);
   const [confirmingDecommission, setConfirmingDecommission] = useState(false);
+  const [editOpen, setEditOpen] = useState(false);
+  // Sticky once Edit has been opened: the type/location/plant lists are only
+  // fetched on demand, then stay cached for the next edit.
+  const [editRequested, setEditRequested] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  const formOptions = useAssetFormOptions(canManage && editRequested);
 
   const assetQuery = useQuery({
     queryKey: ['assets', 'detail', id],
@@ -206,7 +216,6 @@ export default function AssetDetailPage() {
   }
 
   const asset = assetQuery.data;
-  const canManage = can.manageAssets(roles);
 
   const typeName =
     assetTypesQuery.data?.data.find((type) => type.id === asset.assetTypeId)
@@ -343,7 +352,21 @@ export default function AssetDetailPage() {
             </p>
           </div>
           <div className="flex flex-col items-end gap-2">
-            <StatusTag status={asset.status} />
+            <div className="flex items-center gap-3">
+              <StatusTag status={asset.status} />
+              {canManage && (
+                <Button
+                  variant="ghost"
+                  onClick={() => {
+                    setNotice(null);
+                    setEditRequested(true);
+                    setEditOpen(true);
+                  }}
+                >
+                  Edit
+                </Button>
+              )}
+            </div>
             {canManage && asset.status !== 'DECOMMISSIONED' && (
               <Field label="Change status" className="w-48">
                 <Select
@@ -367,6 +390,30 @@ export default function AssetDetailPage() {
           </div>
         </div>
 
+        <dl className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+          {[
+            ['Manufacturer', asset.manufacturer?.trim() || '—'],
+            ['Model', asset.model?.trim() || '—'],
+            [
+              'Installed on',
+              asset.installedAt ? formatInstalledDate(asset.installedAt) : '—',
+            ],
+          ].map(([label, value]) => (
+            <div key={label} className="flex flex-col gap-1">
+              <dt className="font-display text-label font-normal uppercase text-text-silver">
+                {label}
+              </dt>
+              <dd className="font-ui text-ui text-text-platinum">{value}</dd>
+            </div>
+          ))}
+        </dl>
+
+        {notice && (
+          <p role="status" className="font-ui text-ui text-text-mist">
+            {notice}
+          </p>
+        )}
+
         {asset.status === 'DECOMMISSIONED' && (
           <p className="font-display text-body font-normal text-text-silver">
             This asset is decommissioned. Its record is kept for history; open
@@ -380,6 +427,19 @@ export default function AssetDetailPage() {
           </p>
         )}
       </Surface>
+
+      {canManage && (
+        <EditAssetDialog
+          open={editOpen}
+          onClose={() => setEditOpen(false)}
+          asset={asset}
+          assetTypeOptions={formOptions.assetTypeOptions}
+          locationOptions={formOptions.locationOptions}
+          plantNameByLocationId={formOptions.plantNameByLocationId}
+          referenceData={formOptions.status}
+          onSaved={(saved) => setNotice(`${saved.tag} updated.`)}
+        />
+      )}
 
       <Dialog
         open={confirmingDecommission}

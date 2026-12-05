@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { Button } from '../../design/Button';
@@ -18,6 +18,8 @@ import { listAssetTypes } from '../asset-types/api';
 import { listLocations } from '../locations/api';
 import { listAssets, type Asset, type AssetStatus } from './api';
 import { CreateAssetDialog } from './CreateAssetDialog';
+import { EditAssetDialog } from './EditAssetDialog';
+import { useAssetFormOptions } from './useAssetFormOptions';
 
 const REFERENCE_STALE_TIME = 5 * 60_000;
 const SEARCH_DEBOUNCE_MS = 300;
@@ -58,6 +60,11 @@ export default function AssetsListPage() {
   const roles = user?.roles ?? [];
   const [searchParams, setSearchParams] = useSearchParams();
   const [createOpen, setCreateOpen] = useState(false);
+  const [editTarget, setEditTarget] = useState<Asset | null>(null);
+  const [editOpen, setEditOpen] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  const canManage = can.manageAssets(roles);
+  const formOptions = useAssetFormOptions(canManage && editTarget !== null);
 
   const page = Number(searchParams.get('page')) || 1;
   const status = searchParams.get('status') ?? '';
@@ -69,28 +76,31 @@ export default function AssetsListPage() {
 
   const [searchInput, setSearchInput] = useState(search);
 
-  function updateParams(
-    patch: Record<string, string | undefined>,
-    options: { resetPage?: boolean } = {},
-  ) {
-    setSearchParams(
-      (previous) => {
-        const next = new URLSearchParams(previous);
-        for (const [key, value] of Object.entries(patch)) {
-          if (value) {
-            next.set(key, value);
-          } else {
-            next.delete(key);
+  const updateParams = useCallback(
+    (
+      patch: Record<string, string | undefined>,
+      options: { resetPage?: boolean } = {},
+    ) => {
+      setSearchParams(
+        (previous) => {
+          const next = new URLSearchParams(previous);
+          for (const [key, value] of Object.entries(patch)) {
+            if (value) {
+              next.set(key, value);
+            } else {
+              next.delete(key);
+            }
           }
-        }
-        if (options.resetPage) {
-          next.delete('page');
-        }
-        return next;
-      },
-      { replace: true },
-    );
-  }
+          if (options.resetPage) {
+            next.delete('page');
+          }
+          return next;
+        },
+        { replace: true },
+      );
+    },
+    [setSearchParams],
+  );
 
   useEffect(() => {
     setSearchInput(search);
@@ -102,7 +112,7 @@ export default function AssetsListPage() {
       updateParams({ search: searchInput || undefined }, { resetPage: true });
     }, SEARCH_DEBOUNCE_MS);
     return () => clearTimeout(handle);
-  }, [searchInput]);
+  }, [searchInput, search, updateParams]);
 
   const assetTypesQuery = useQuery({
     queryKey: ['asset-types', 'list', { limit: 100 }],
@@ -196,14 +206,30 @@ export default function AssetsListPage() {
       header: 'Actions',
       align: 'right',
       render: (row) => (
-        <IconButton
-          label={`Open asset ${row.tag}`}
-          icon="open"
-          onClick={(event) => {
-            event.stopPropagation();
-            navigate(`/assets/${row.id}`);
-          }}
-        />
+        <div className="flex items-center justify-end gap-2">
+          {canManage && (
+            <Button
+              variant="ghost"
+              aria-label={`Edit asset ${row.tag}`}
+              onClick={(event) => {
+                event.stopPropagation();
+                setNotice(null);
+                setEditTarget(row);
+                setEditOpen(true);
+              }}
+            >
+              Edit
+            </Button>
+          )}
+          <IconButton
+            label={`Open asset ${row.tag}`}
+            icon="open"
+            onClick={(event) => {
+              event.stopPropagation();
+              navigate(`/assets/${row.id}`);
+            }}
+          />
+        </div>
       ),
     },
   ];
@@ -223,8 +249,15 @@ export default function AssetsListPage() {
           </Heading>
         </div>
 
-        {can.manageAssets(roles) && (
-          <Button onClick={() => setCreateOpen(true)}>Create asset</Button>
+        {canManage && (
+          <Button
+            onClick={() => {
+              setNotice(null);
+              setCreateOpen(true);
+            }}
+          >
+            Create asset
+          </Button>
         )}
       </div>
 
@@ -299,6 +332,12 @@ export default function AssetsListPage() {
         </Field>
       </div>
 
+      {notice && (
+        <p role="status" className="font-ui text-ui text-text-mist">
+          {notice}
+        </p>
+      )}
+
       {assetsQuery.isError ? (
         <ErrorState
           error={errorMessage(assetsQuery.error)}
@@ -332,6 +371,19 @@ export default function AssetsListPage() {
         assetTypeOptions={assetTypeOptions}
         locationOptions={locationOptions}
       />
+
+      {canManage && (
+        <EditAssetDialog
+          open={editOpen}
+          onClose={() => setEditOpen(false)}
+          asset={editTarget}
+          assetTypeOptions={formOptions.assetTypeOptions}
+          locationOptions={formOptions.locationOptions}
+          plantNameByLocationId={formOptions.plantNameByLocationId}
+          referenceData={formOptions.status}
+          onSaved={(saved) => setNotice(`${saved.tag} updated.`)}
+        />
+      )}
     </div>
   );
 }
