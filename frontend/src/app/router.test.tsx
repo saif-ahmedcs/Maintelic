@@ -95,3 +95,55 @@ describe('AppRouter code-splitting (17.4)', () => {
     },
   );
 });
+
+describe('AppRouter /asset-types access', () => {
+  it.each<[Role]>([['TECHNICIAN'], ['VIEWER']])(
+    'sends a %s away from /asset-types, so management is not reachable by URL',
+    async (role) => {
+      mockedUseSession.mockReturnValue({
+        status: 'authenticated',
+        user: { id: 'user-1', email: 'user@plant.example', roles: [role] },
+      });
+      mockAppShellEndpoints();
+      window.history.pushState({}, '', '/app/asset-types');
+
+      render(
+        <AppProviders>
+          <AppRouter />
+        </AppProviders>,
+      );
+
+      expect(await screen.findByText('Not permitted')).toBeInTheDocument();
+    },
+  );
+
+  it.each<[Role]>([['ADMIN'], ['SUPERVISOR']])(
+    'lets a %s open /asset-types',
+    async (role) => {
+      mockedUseSession.mockReturnValue({
+        status: 'authenticated',
+        user: { id: 'user-1', email: 'user@plant.example', roles: [role] },
+      });
+      mockAppShellEndpoints();
+      server.use(
+        http.get('/asset-types', () =>
+          HttpResponse.json({
+            data: [],
+            meta: { page: 1, limit: 20, total: 0, totalPages: 0 },
+          }),
+        ),
+      );
+      window.history.pushState({}, '', '/app/asset-types');
+
+      render(
+        <AppProviders>
+          <AppRouter />
+        </AppProviders>,
+      );
+
+      expect(
+        await screen.findByRole('heading', { name: 'Asset types', level: 1 }),
+      ).toBeInTheDocument();
+    },
+  );
+});

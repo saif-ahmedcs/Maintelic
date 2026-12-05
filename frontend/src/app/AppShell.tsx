@@ -30,6 +30,11 @@ const NAV_ITEMS: NavItem[] = [
   { label: 'TELEMETRY', to: '/telemetry' },
   { label: 'ALERTS', to: '/alerts' },
   { label: 'LOCATIONS', to: '/locations', guard: can.manageLocations },
+  {
+    label: 'ASSET TYPES',
+    to: '/asset-types',
+    guard: can.manageAssetTypes,
+  },
   { label: 'AUDIT', to: '/audit', guard: can.viewAudit },
   { label: 'USERS', to: '/users', guard: can.manageUsers },
 ];
@@ -65,8 +70,6 @@ export function AppShell() {
     queryKey: ['notifications', 'list', { status: 'UNREAD', limit: 5 }],
     queryFn: () => listNotifications({ status: 'UNREAD', limit: 5 }),
     refetchInterval: POLL_INTERVAL_MS,
-    // While a password change is forced the backend rejects everything but
-    // the change itself, so there is nothing to poll until it is done.
     enabled: Boolean(user) && !user?.mustChangePassword,
   });
   const unreadCount = unreadAlertsQuery.data?.meta.total ?? 0;

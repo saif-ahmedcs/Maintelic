@@ -34,6 +34,9 @@ const AlertsPage = lazy(() => import('../features/alerts/AlertsPage'));
 const AuditPage = lazy(() => import('../features/audit/AuditPage'));
 const UsersPage = lazy(() => import('../features/users/UsersPage'));
 const LocationsPage = lazy(() => import('../features/locations/LocationsPage'));
+const AssetTypesPage = lazy(
+  () => import('../features/asset-types/AssetTypesPage'),
+);
 const AccountPage = lazy(() => import('../features/account/AccountPage'));
 const DesignShowcase = lazy(() => import('./DesignShowcase'));
 
@@ -116,6 +119,14 @@ export function AppRouter() {
               element={routeBoundary(
                 <RequireRole roles={['ADMIN', 'SUPERVISOR']}>
                   <LocationsPage />
+                </RequireRole>,
+              )}
+            />
+            <Route
+              path="asset-types"
+              element={routeBoundary(
+                <RequireRole roles={['ADMIN', 'SUPERVISOR']}>
+                  <AssetTypesPage />
                 </RequireRole>,
               )}
             />
