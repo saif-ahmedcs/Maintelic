@@ -38,3 +38,39 @@ export async function listAllPlants(): Promise<Plant[]> {
   }
   return all;
 }
+
+export interface CreatePlantInput {
+  name: string;
+  address?: string;
+}
+
+/** POST /plants (ADMIN, SUPERVISOR) */
+export async function createPlant(input: CreatePlantInput): Promise<Plant> {
+  const data = await request<unknown>('/plants', {
+    method: 'POST',
+    body: input,
+  });
+  return plantSchema.parse(data);
+}
+
+export interface UpdatePlantInput {
+  name?: string;
+  address?: string | null;
+}
+
+/** PATCH /plants/:id (ADMIN, SUPERVISOR) */
+export async function updatePlant(
+  id: string,
+  input: UpdatePlantInput,
+): Promise<Plant> {
+  const data = await request<unknown>(`/plants/${id}`, {
+    method: 'PATCH',
+    body: input,
+  });
+  return plantSchema.parse(data);
+}
+
+/** DELETE /plants/:id (ADMIN, SUPERVISOR) */
+export async function deletePlant(id: string): Promise<void> {
+  await request<void>(`/plants/${id}`, { method: 'DELETE' });
+}
