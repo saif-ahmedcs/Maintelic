@@ -98,6 +98,11 @@ export async function updateMaintenancePlan(
   return maintenancePlanSchema.parse(data);
 }
 
+/* DELETE /maintenance-plans/:id (ADMIN, SUPERVISOR) */
+export async function deleteMaintenancePlan(id: string): Promise<void> {
+  await request<void>(`/maintenance-plans/${id}`, { method: 'DELETE' });
+}
+
 export interface MaintenanceTaskInput {
   description: string;
 }

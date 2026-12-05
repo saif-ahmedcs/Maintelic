@@ -1,9 +1,9 @@
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { axe } from 'jest-axe';
 import { HttpResponse, http } from 'msw';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, describe, expect, it } from 'vitest';
 import { server } from '../../test/msw/server';
 import { signIn, signOut } from '../../lib/auth/session';
@@ -893,6 +893,170 @@ describe('PlanDetailPage', () => {
       expect(
         within(alert).getByRole('button', { name: 'Retry' }),
       ).toBeInTheDocument();
+    });
+  });
+
+  describe('Delete', () => {
+    function PlansListStub() {
+      const location = useLocation();
+      const state = location.state as { deletedPlanName?: string } | null;
+      return (
+        <div>
+          <h1>Plans list</h1>
+          <p>{`deleted: ${state?.deletedPlanName ?? 'none'}`}</p>
+        </div>
+      );
+    }
+
+    function renderWithList() {
+      const queryClient = new QueryClient({
+        defaultOptions: {
+          queries: { retry: false },
+          mutations: { retry: false },
+        },
+      });
+      return render(
+        <QueryClientProvider client={queryClient}>
+          <MemoryRouter initialEntries={['/app/plans/plan-1']}>
+            <Routes>
+              <Route path="/app/plans/:id" element={<PlanDetailPage />} />
+              <Route path="/plans" element={<PlansListStub />} />
+            </Routes>
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+    }
+
+    it.each(['VIEWER', 'TECHNICIAN'])(
+      'hides Delete from a %s',
+      async (role) => {
+        mockSession([role]);
+        await signIn({ accessToken: 'token', refreshToken: 'refresh' });
+        mockPlanEndpoints(makePlan({}), makeAsset({}));
+
+        renderPage();
+
+        await screen.findByRole('heading', { name: 'Quarterly lubrication' });
+        expect(
+          screen.queryByRole('button', { name: 'Delete' }),
+        ).not.toBeInTheDocument();
+      },
+    );
+
+    it.each(['ADMIN', 'SUPERVISOR'])(
+      'offers Delete to a %s, behind a confirmation dialog',
+      async (role) => {
+        const user = userEvent.setup();
+        mockSession([role]);
+        await signIn({ accessToken: 'token', refreshToken: 'refresh' });
+        mockPlanEndpoints(makePlan({}), makeAsset({}));
+
+        renderPage();
+
+        await screen.findByRole('heading', { name: 'Quarterly lubrication' });
+        await user.click(screen.getByRole('button', { name: 'Delete' }));
+
+        const dialog = await screen.findByRole('dialog', {
+          name: 'Delete Quarterly lubrication?',
+        });
+        expect(
+          within(dialog).getByRole('button', { name: 'Delete plan' }),
+        ).toBeInTheDocument();
+      },
+    );
+
+    it('blocks deletion when the plan has work orders, without offering a self-link', async () => {
+      const user = userEvent.setup();
+      mockSession(['ADMIN']);
+      await signIn({ accessToken: 'token', refreshToken: 'refresh' });
+      mockPlanEndpoints(makePlan({}), makeAsset({}), [makeWorkOrder({})]);
+
+      renderPage();
+
+      await screen.findByRole('heading', { name: 'Quarterly lubrication' });
+      await user.click(screen.getByRole('button', { name: 'Delete' }));
+
+      const dialog = await screen.findByRole('dialog');
+      expect(await within(dialog).findByRole('alert')).toHaveTextContent(
+        '1 work order was raised from it',
+      );
+      expect(
+        within(dialog).getByRole('button', { name: 'Delete plan' }),
+      ).toBeDisabled();
+      expect(
+        within(dialog).queryByRole('link', { name: 'View work orders' }),
+      ).not.toBeInTheDocument();
+    });
+
+    it('deletes the plan and returns to the list with a confirmation, without refetching the deleted plan', async () => {
+      const user = userEvent.setup();
+      mockSession(['SUPERVISOR']);
+      await signIn({ accessToken: 'token', refreshToken: 'refresh' });
+      mockPlanEndpoints(makePlan({}), makeAsset({}));
+      let planFetches = 0;
+      server.use(
+        http.get('/maintenance-plans/plan-1', () => {
+          planFetches += 1;
+          return HttpResponse.json(makePlan({}));
+        }),
+        http.delete('/maintenance-plans/plan-1', () => {
+          return new HttpResponse(null, { status: 200 });
+        }),
+      );
+
+      renderWithList();
+
+      await screen.findByRole('heading', { name: 'Quarterly lubrication' });
+      await user.click(screen.getByRole('button', { name: 'Delete' }));
+      const dialog = await screen.findByRole('dialog');
+      const confirm = within(dialog).getByRole('button', {
+        name: 'Delete plan',
+      });
+      await waitFor(() => expect(confirm).toBeEnabled());
+      await user.click(confirm);
+
+      expect(
+        await screen.findByRole('heading', { name: 'Plans list' }),
+      ).toBeInTheDocument();
+      expect(screen.getByText('deleted: Quarterly lubrication')).toBeVisible();
+      expect(planFetches).toBe(1);
+    });
+
+    it('stays on the plan and shows the refusal when the backend returns 409', async () => {
+      const user = userEvent.setup();
+      mockSession(['ADMIN']);
+      await signIn({ accessToken: 'token', refreshToken: 'refresh' });
+      mockPlanEndpoints(makePlan({}), makeAsset({}));
+      server.use(
+        http.delete('/maintenance-plans/plan-1', () =>
+          HttpResponse.json(
+            {
+              statusCode: 409,
+              error: 'Conflict',
+              message: 'This operation violates a related record constraint',
+            },
+            { status: 409 },
+          ),
+        ),
+      );
+
+      renderWithList();
+
+      await screen.findByRole('heading', { name: 'Quarterly lubrication' });
+      await user.click(screen.getByRole('button', { name: 'Delete' }));
+      const dialog = await screen.findByRole('dialog');
+      const confirm = within(dialog).getByRole('button', {
+        name: 'Delete plan',
+      });
+      await waitFor(() => expect(confirm).toBeEnabled());
+      await user.click(confirm);
+
+      expect(await within(dialog).findByRole('alert')).toHaveTextContent(
+        'still reference it, so it cannot be deleted',
+      );
+      expect(
+        screen.queryByRole('heading', { name: 'Plans list' }),
+      ).not.toBeInTheDocument();
     });
   });
 });

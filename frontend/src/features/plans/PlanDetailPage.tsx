@@ -26,6 +26,7 @@ import {
   listWorkOrders,
   type WorkOrder,
 } from '../work-orders/api';
+import { DeletePlanDialog } from './DeletePlanDialog';
 import { EditPlanDialog } from './EditPlanDialog';
 import { PlanTaskDialog } from './PlanTaskDialog';
 import { getMaintenancePlan, type MaintenanceTask } from './api';
@@ -59,6 +60,7 @@ export default function PlanDetailPage() {
   const [searchParams, setSearchParams] = useSearchParams();
 
   const [editOpen, setEditOpen] = useState(false);
+  const [deleteOpen, setDeleteOpen] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
   // `taskDialog` is closed when null; `{ task: null }` adds a task, and
   // `{ task }` edits that task.
@@ -323,6 +325,11 @@ export default function PlanDetailPage() {
                 Edit
               </Button>
             )}
+            {canManage && (
+              <Button variant="ghost" onClick={() => setDeleteOpen(true)}>
+                Delete
+              </Button>
+            )}
           </div>
         )}
 
@@ -392,6 +399,16 @@ export default function PlanDetailPage() {
         open={editOpen}
         onClose={() => setEditOpen(false)}
         plan={plan}
+      />
+
+      <DeletePlanDialog
+        open={deleteOpen}
+        onClose={() => setDeleteOpen(false)}
+        plan={plan}
+        onDeleted={(deleted) =>
+          // Back to the list, which shows the confirmation.
+          navigate('/plans', { state: { deletedPlanName: deleted.name } })
+        }
       />
 
       <PlanTaskDialog

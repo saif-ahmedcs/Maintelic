@@ -1,5 +1,5 @@
-import { useMemo, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useEffect, useMemo, useState } from 'react';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { Button } from '../../design/Button';
 import { ErrorState } from '../../design/ErrorState';
@@ -20,6 +20,7 @@ import {
   type MaintenancePlan,
 } from './api';
 import { CreatePlanDialog } from './CreatePlanDialog';
+import { DeletePlanDialog } from './DeletePlanDialog';
 import { EditPlanDialog } from './EditPlanDialog';
 
 type PlansView = 'all' | 'due';
@@ -47,6 +48,32 @@ export default function PlansListPage() {
 
   const [createOpen, setCreateOpen] = useState(false);
   const [editTarget, setEditTarget] = useState<MaintenancePlan | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<MaintenancePlan | null>(
+    null,
+  );
+  // Seeded when a plan was just deleted from its own page, which navigates
+  // here.
+  const location = useLocation();
+  const navigate = useNavigate();
+  const [notice, setNotice] = useState<string | null>(() => {
+    const name = (location.state as { deletedPlanName?: string } | null)
+      ?.deletedPlanName;
+    return name ? `${name} deleted.` : null;
+  });
+
+  // Drop the one-shot navigation state so a reload doesn't repeat the notice.
+  useEffect(() => {
+    if (
+      (location.state as { deletedPlanName?: string } | null)?.deletedPlanName
+    ) {
+      navigate(`${location.pathname}${location.search}`, {
+        replace: true,
+        state: null,
+      });
+    }
+    // Runs once, for the state this page was entered with.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const view = (searchParams.get('view') as PlansView) ?? 'all';
   const page = Number(searchParams.get('page')) || 1;
@@ -144,21 +171,44 @@ export default function PlansListPage() {
       align: 'right',
       render: (row) =>
         can.manageMaintenancePlans(roles) ? (
-          <Button
-            variant="ghost"
-            onClick={(event) => {
-              event.stopPropagation();
-              setEditTarget(row);
-            }}
-          >
-            Edit
-          </Button>
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            <Button
+              variant="ghost"
+              onClick={(event) => {
+                event.stopPropagation();
+                setNotice(null);
+                setEditTarget(row);
+              }}
+            >
+              Edit
+            </Button>
+            <Button
+              variant="ghost"
+              aria-label={`Delete ${row.name}`}
+              onClick={(event) => {
+                event.stopPropagation();
+                setNotice(null);
+                setDeleteTarget(row);
+              }}
+            >
+              Delete
+            </Button>
+          </div>
         ) : null,
     },
   ];
 
   const plans = plansQuery.data?.data ?? [];
   const meta = plansQuery.data?.meta;
+
+  function handleDeleted(deleted: MaintenancePlan) {
+    setNotice(`${deleted.name} deleted.`);
+    // Deleting the last row of a later page would otherwise leave the user on
+    // a page that no longer exists.
+    if (page > 1 && plans.length === 1) {
+      updateParams({ page: String(page - 1) });
+    }
+  }
 
   return (
     <div className="flex flex-col gap-8">
@@ -176,6 +226,12 @@ export default function PlansListPage() {
           <Button onClick={() => setCreateOpen(true)}>Create plan</Button>
         )}
       </div>
+
+      {notice && (
+        <p role="status" className="font-ui text-ui text-text-mist">
+          {notice}
+        </p>
+      )}
 
       <Tabs
         items={VIEW_TABS}
@@ -228,6 +284,14 @@ export default function PlansListPage() {
         open={Boolean(editTarget)}
         onClose={() => setEditTarget(null)}
         plan={editTarget}
+      />
+
+      <DeletePlanDialog
+        open={Boolean(deleteTarget)}
+        onClose={() => setDeleteTarget(null)}
+        plan={deleteTarget}
+        onDeleted={handleDeleted}
+        workOrdersHref={deleteTarget ? `/plans/${deleteTarget.id}` : undefined}
       />
     </div>
   );
