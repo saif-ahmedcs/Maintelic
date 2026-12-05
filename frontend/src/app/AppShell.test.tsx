@@ -160,32 +160,48 @@ describe('AppShell nav — Users item visible only to ADMIN (Phase 21)', () => {
   });
 });
 
-describe('AppShell nav — Plants item follows can.managePlants', () => {
-  it.each(['ADMIN', 'SUPERVISOR'])(
-    'shows the PLANTS nav item for a %s',
+describe('AppShell nav — Locations item follows manageLocations', () => {
+  async function renderShellAs(role: string) {
+    mockSession([role]);
+    await signIn({ accessToken: 'token', refreshToken: 'refresh' });
+    server.use(
+      http.get('/notifications', () =>
+        HttpResponse.json({
+          data: [],
+          meta: { page: 1, limit: 5, total: 0, totalPages: 0 },
+        }),
+      ),
+    );
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={['/']}>
+          <Routes>
+            <Route element={<AppShell />}>
+              <Route path="/" element={<p>Home content</p>} />
+            </Route>
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    return screen.findByRole('navigation', { name: 'Main' });
+  }
+
+  it.each([['ADMIN'], ['SUPERVISOR']])(
+    'shows the LOCATIONS nav item for a %s',
     async (role) => {
-      mockSession([role]);
-      await signIn({ accessToken: 'token', refreshToken: 'refresh' });
-      mockOverviewEndpoints();
-
-      renderAppAtOverview();
-
-      const nav = await screen.findByRole('navigation', { name: 'Main' });
-      expect(within(nav).getByText('PLANTS')).toBeInTheDocument();
+      const nav = await renderShellAs(role);
+      expect(within(nav).getByText('LOCATIONS')).toBeInTheDocument();
     },
   );
 
-  it.each(['TECHNICIAN', 'VIEWER'])(
-    'hides the PLANTS nav item for a %s',
+  it.each([['TECHNICIAN'], ['VIEWER']])(
+    'hides the LOCATIONS nav item for a %s',
     async (role) => {
-      mockSession([role]);
-      await signIn({ accessToken: 'token', refreshToken: 'refresh' });
-      mockOverviewEndpoints();
-
-      renderAppAtOverview();
-
-      const nav = await screen.findByRole('navigation', { name: 'Main' });
-      expect(within(nav).queryByText('PLANTS')).not.toBeInTheDocument();
+      const nav = await renderShellAs(role);
+      expect(within(nav).queryByText('LOCATIONS')).not.toBeInTheDocument();
     },
   );
 });

@@ -5,6 +5,7 @@ import { AppRouter } from './router';
 import { AppProviders } from './providers';
 import { server } from '../test/msw/server';
 import { useSession } from '../lib/auth/session';
+import type { Role } from '../lib/auth/roles';
 
 vi.mock('../lib/auth/session', async () => {
   const actual = await vi.importActual<typeof import('../lib/auth/session')>(
@@ -44,55 +45,53 @@ describe('AppRouter code-splitting (17.4)', () => {
     expect(await screen.findByText('Account')).toBeInTheDocument();
   });
 
-  it('renders the Plants page for an ADMIN at /plants', async () => {
-    mockedUseSession.mockReturnValue({
-      status: 'authenticated',
-      user: { id: 'user-1', email: 'admin@plant.example', roles: ['ADMIN'] },
-    });
-    mockAppShellEndpoints();
-    server.use(
-      http.get('/plants', () =>
-        HttpResponse.json({
-          data: [{ id: 'p1', name: 'Alexandria Plant', address: null }],
-          meta: { page: 1, limit: 20, total: 1, totalPages: 1 },
-        }),
-      ),
-    );
-    window.history.pushState({}, '', '/app/plants');
+  it.each<[Role]>([['TECHNICIAN'], ['VIEWER']])(
+    'sends a %s away from /locations, so management is not reachable by URL',
+    async (role) => {
+      mockedUseSession.mockReturnValue({
+        status: 'authenticated',
+        user: { id: 'user-1', email: 'user@plant.example', roles: [role] },
+      });
+      mockAppShellEndpoints();
+      window.history.pushState({}, '', '/app/locations');
 
-    render(
-      <AppProviders>
-        <AppRouter />
-      </AppProviders>,
-    );
+      render(
+        <AppProviders>
+          <AppRouter />
+        </AppProviders>,
+      );
 
-    expect(
-      await screen.findByRole('heading', { name: 'Plants', level: 1 }),
-    ).toBeInTheDocument();
-    expect(await screen.findByText('Alexandria Plant')).toBeInTheDocument();
-  });
+      expect(await screen.findByText('Not permitted')).toBeInTheDocument();
+    },
+  );
 
-  it('redirects a TECHNICIAN away from /plants to not-permitted', async () => {
-    mockedUseSession.mockReturnValue({
-      status: 'authenticated',
-      user: {
-        id: 'user-2',
-        email: 'tech@plant.example',
-        roles: ['TECHNICIAN'],
-      },
-    });
-    mockAppShellEndpoints();
-    window.history.pushState({}, '', '/app/plants');
+  it.each<[Role]>([['ADMIN'], ['SUPERVISOR']])(
+    'lets a %s open /locations',
+    async (role) => {
+      mockedUseSession.mockReturnValue({
+        status: 'authenticated',
+        user: { id: 'user-1', email: 'user@plant.example', roles: [role] },
+      });
+      mockAppShellEndpoints();
+      const emptyPage = {
+        data: [],
+        meta: { page: 1, limit: 100, total: 0, totalPages: 0 },
+      };
+      server.use(
+        http.get('/locations', () => HttpResponse.json(emptyPage)),
+        http.get('/plants', () => HttpResponse.json(emptyPage)),
+      );
+      window.history.pushState({}, '', '/app/locations');
 
-    render(
-      <AppProviders>
-        <AppRouter />
-      </AppProviders>,
-    );
+      render(
+        <AppProviders>
+          <AppRouter />
+        </AppProviders>,
+      );
 
-    expect(
-      await screen.findByRole('heading', { name: 'Not permitted' }),
-    ).toBeInTheDocument();
-    expect(window.location.pathname).toBe('/app/not-permitted');
-  });
+      expect(
+        await screen.findByRole('heading', { name: 'Locations', level: 1 }),
+      ).toBeInTheDocument();
+    },
+  );
 });

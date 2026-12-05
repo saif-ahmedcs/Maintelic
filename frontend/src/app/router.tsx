@@ -31,9 +31,9 @@ const PlansListPage = lazy(() => import('../features/plans/PlansListPage'));
 const PlanDetailPage = lazy(() => import('../features/plans/PlanDetailPage'));
 const TelemetryPage = lazy(() => import('../features/telemetry/TelemetryPage'));
 const AlertsPage = lazy(() => import('../features/alerts/AlertsPage'));
-const PlantsPage = lazy(() => import('../features/plants/PlantsPage'));
 const AuditPage = lazy(() => import('../features/audit/AuditPage'));
 const UsersPage = lazy(() => import('../features/users/UsersPage'));
+const LocationsPage = lazy(() => import('../features/locations/LocationsPage'));
 const AccountPage = lazy(() => import('../features/account/AccountPage'));
 const DesignShowcase = lazy(() => import('./DesignShowcase'));
 
@@ -104,18 +104,18 @@ export function AppRouter() {
             />
             <Route path="alerts" element={routeBoundary(<AlertsPage />)} />
             <Route
-              path="plants"
-              element={routeBoundary(
-                <RequireRole roles={['ADMIN', 'SUPERVISOR']}>
-                  <PlantsPage />
-                </RequireRole>,
-              )}
-            />
-            <Route
               path="audit"
               element={routeBoundary(
                 <RequireRole roles={['ADMIN', 'SUPERVISOR']}>
                   <AuditPage />
+                </RequireRole>,
+              )}
+            />
+            <Route
+              path="locations"
+              element={routeBoundary(
+                <RequireRole roles={['ADMIN', 'SUPERVISOR']}>
+                  <LocationsPage />
                 </RequireRole>,
               )}
             />
