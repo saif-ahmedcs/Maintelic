@@ -301,6 +301,47 @@ describe('AppShell nav — Asset types item follows manageAssetTypes', () => {
   );
 });
 
+describe('AppShell nav — Plans item is open to every role', () => {
+  async function renderShellAs(role: string) {
+    mockSession([role]);
+    await signIn({ accessToken: 'token', refreshToken: 'refresh' });
+    server.use(
+      http.get('/notifications', () =>
+        HttpResponse.json({
+          data: [],
+          meta: { page: 1, limit: 5, total: 0, totalPages: 0 },
+        }),
+      ),
+    );
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={['/']}>
+          <Routes>
+            <Route element={<AppShell />}>
+              <Route path="/" element={<p>Home content</p>} />
+            </Route>
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    return screen.findByRole('navigation', { name: 'Main' });
+  }
+
+  it.each([['ADMIN'], ['SUPERVISOR'], ['TECHNICIAN'], ['VIEWER']])(
+    'shows the PLANS nav item, linking to /plans, for a %s',
+    async (role) => {
+      const nav = await renderShellAs(role);
+      expect(within(nav).getByRole('link', { name: 'PLANS' })).toHaveAttribute(
+        'href',
+        '/plans',
+      );
+    },
+  );
+});
+
 describe('AppShell alert badge (14.4 / 14.5)', () => {
   it('shows the unread count and clears it once the alert is acknowledged', async () => {
     const user = userEvent.setup();

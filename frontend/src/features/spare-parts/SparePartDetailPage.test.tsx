@@ -499,7 +499,7 @@ describe('SparePartDetailPage', () => {
       await waitFor(() => expect(deleteCalled).toBe(true));
     });
 
-    it('shows the server error and keeps the part when deletion fails', async () => {
+    it('explains why a 409 blocks the delete, instead of showing the raw server text', async () => {
       const user = userEvent.setup();
       mockSession(['SUPERVISOR']);
       await signIn({ accessToken: 'token', refreshToken: 'refresh' });
@@ -508,7 +508,7 @@ describe('SparePartDetailPage', () => {
       server.use(
         http.delete('/spare-parts/sp-1', () =>
           HttpResponse.json(
-            { message: 'Cannot delete a part referenced by a work order' },
+            { message: 'This operation violates a related record constraint' },
             { status: 409 },
           ),
         ),
@@ -527,12 +527,50 @@ describe('SparePartDetailPage', () => {
 
       expect(
         await within(dialog).findByText(
-          'Cannot delete a part referenced by a work order',
+          /has stock movements or is used on a work order, so it cannot be deleted/,
         ),
       ).toBeInTheDocument();
       expect(
+        within(dialog).queryByText(/violates a related record constraint/),
+      ).not.toBeInTheDocument();
+      expect(
         screen.getByRole('heading', { name: 'Pump mechanical seal' }),
       ).toBeInTheDocument();
+    });
+
+    it('blocks the delete up front when the part has stock history', async () => {
+      const user = userEvent.setup();
+      mockSession(['SUPERVISOR']);
+      await signIn({ accessToken: 'token', refreshToken: 'refresh' });
+      mockSparePartEndpoints(makePart({}), [
+        makeTransaction({ id: 'txn-1' }),
+        makeTransaction({ id: 'txn-2', deltaQuantity: -2, reason: 'CONSUMED' }),
+      ]);
+
+      let deleteCalled = false;
+      server.use(
+        http.delete('/spare-parts/sp-1', () => {
+          deleteCalled = true;
+          return new HttpResponse(null, { status: 204 });
+        }),
+      );
+
+      renderPage();
+      await screen.findByRole('heading', { name: 'Pump mechanical seal' });
+      await screen.findByText('Restock');
+
+      await user.click(screen.getByRole('button', { name: 'Delete' }));
+      const dialog = await screen.findByRole('dialog', {
+        name: 'Delete PUMP-SEAL?',
+      });
+
+      expect(
+        within(dialog).getByText(/has 2 recorded stock movements/),
+      ).toBeInTheDocument();
+      expect(
+        within(dialog).getByRole('button', { name: 'Delete part' }),
+      ).toBeDisabled();
+      expect(deleteCalled).toBe(false);
     });
   });
 

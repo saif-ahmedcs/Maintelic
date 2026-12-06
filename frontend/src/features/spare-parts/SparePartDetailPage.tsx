@@ -34,6 +34,19 @@ function errorMessage(error: unknown): string {
     : 'Could not load this right now.';
 }
 
+function deleteErrorMessage(error: unknown): string {
+  if (error instanceof ApiError) {
+    if (error.status === 409) {
+      return 'This part has stock movements or is used on a work order, so it cannot be deleted. Its history is kept for the record.';
+    }
+    if (error.status === 404) {
+      return 'This spare part no longer exists. Go back to the spare parts list to refresh it.';
+    }
+    return toUserMessage(error).message;
+  }
+  return 'Could not delete this part. Try again.';
+}
+
 function shortId(id: string): string {
   return `#${id.slice(0, 8).toUpperCase()}`;
 }
@@ -96,11 +109,14 @@ export default function SparePartDetailPage() {
       navigate('/spare-parts');
     },
     onError: (error) => {
-      setDeleteError(
-        error instanceof ApiError
-          ? toUserMessage(error).message
-          : 'Could not delete this part. Try again.',
-      );
+      setDeleteError(deleteErrorMessage(error));
+      if (
+        error instanceof ApiError &&
+        (error.status === 404 || error.status === 409)
+      ) {
+        // The server's view of the part differs from ours; refresh both.
+        void queryClient.invalidateQueries({ queryKey: ['spare-parts'] });
+      }
     },
   });
 
@@ -156,6 +172,8 @@ export default function SparePartDetailPage() {
 
   const transactions = transactionsQuery.data?.data ?? [];
   const meta = transactionsQuery.data?.meta;
+  const movementCount = meta?.total ?? 0;
+  const deleteBlocked = movementCount > 0;
 
   const columns: TableColumn<InventoryTransaction>[] = [
     {
@@ -318,6 +336,7 @@ export default function SparePartDetailPage() {
             </Button>
             <Button
               loading={deleteMutation.isPending}
+              disabled={deleteBlocked}
               onClick={() => deleteMutation.mutate()}
             >
               Delete part
@@ -330,6 +349,14 @@ export default function SparePartDetailPage() {
             This removes {part.name} ({part.sku}) from the catalog. This cannot
             be undone.
           </p>
+          {deleteBlocked && (
+            <p role="alert" className="font-ui text-ui text-accent-lavender">
+              This part cannot be deleted because it has{' '}
+              {formatNumber(movementCount)} recorded stock{' '}
+              {movementCount === 1 ? 'movement' : 'movements'}. Stock history is
+              kept for the record, so the part stays in the catalog.
+            </p>
+          )}
           {deleteError && (
             <p role="alert" className="font-ui text-ui text-accent-lavender">
               {deleteError}

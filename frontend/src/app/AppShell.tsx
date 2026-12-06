@@ -26,6 +26,7 @@ const NAV_ITEMS: NavItem[] = [
   { label: 'OVERVIEW', to: '/' },
   { label: 'ASSETS', to: '/assets' },
   { label: 'WORK ORDERS', to: '/work-orders' },
+  { label: 'PLANS', to: '/plans' },
   { label: 'INVENTORY', to: '/spare-parts' },
   { label: 'TELEMETRY', to: '/telemetry' },
   { label: 'ALERTS', to: '/alerts' },
