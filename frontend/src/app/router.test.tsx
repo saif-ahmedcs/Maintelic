@@ -149,132 +149,104 @@ describe('AppRouter /asset-types access', () => {
   );
 });
 
-describe('AppRouter /plans access', () => {
-  const emptyPage = {
-    data: [],
-    meta: { page: 1, limit: 20, total: 0, totalPages: 0 },
+describe('AppRouter /plants access', () => {
+  const plantsPage = {
+    data: [
+      { id: 'plant-1', name: 'Alexandria Plant', address: '1 Industrial Rd' },
+    ],
+    meta: { page: 1, limit: 20, total: 1, totalPages: 1 },
   };
 
-  function renderRouterAs(role: Role, path: string) {
-    mockedUseSession.mockReturnValue({
-      status: 'authenticated',
-      user: { id: 'user-1', email: 'user@plant.example', roles: [role] },
-    });
-    mockAppShellEndpoints();
-    server.use(
-      http.get('/assets', () => HttpResponse.json(emptyPage)),
-      http.get('/maintenance-plans', () => HttpResponse.json(emptyPage)),
-    );
+  function renderAt(path: string) {
     window.history.pushState({}, '', path);
-
-    render(
+    return render(
       <AppProviders>
         <AppRouter />
       </AppProviders>,
     );
   }
 
-  it.each<[Role]>([['ADMIN'], ['SUPERVISOR'], ['TECHNICIAN'], ['VIEWER']])(
-    'lets a %s open /plans',
-    async (role) => {
-      renderRouterAs(role, '/app/plans');
+  function signInAs(role: Role) {
+    mockedUseSession.mockReturnValue({
+      status: 'authenticated',
+      user: { id: 'user-1', email: 'user@plant.example', roles: [role] },
+    });
+    mockAppShellEndpoints();
+  }
 
-      expect(
-        await screen.findByRole('heading', {
-          name: 'Maintenance plans',
-          level: 1,
+  it.each<[Role]>([['TECHNICIAN'], ['VIEWER']])(
+    'sends a %s away from /plants, so management is not reachable by URL',
+    async (role) => {
+      signInAs(role);
+      let plantsRequested = false;
+      server.use(
+        http.get('/plants', () => {
+          plantsRequested = true;
+          return HttpResponse.json(plantsPage);
         }),
-      ).toBeInTheDocument();
-      expect(screen.queryByText('Not permitted')).not.toBeInTheDocument();
+      );
+
+      renderAt('/app/plants');
+
+      expect(await screen.findByText('Not permitted')).toBeInTheDocument();
+      expect(
+        screen.queryByRole('heading', { name: 'Plants', level: 1 }),
+      ).not.toBeInTheDocument();
+      expect(plantsRequested).toBe(false);
     },
   );
 
-  it.each<[Role, boolean]>([
-    ['ADMIN', true],
-    ['SUPERVISOR', true],
-    ['TECHNICIAN', false],
-    ['VIEWER', false],
-  ])('as %s, Create plan on /plans is shown: %s', async (role, canCreate) => {
-    renderRouterAs(role, '/app/plans');
+  it.each<[Role]>([['ADMIN'], ['SUPERVISOR']])(
+    'lets a %s open /plants and reach create, edit and delete',
+    async (role) => {
+      const user = userEvent.setup();
+      signInAs(role);
+      server.use(http.get('/plants', () => HttpResponse.json(plantsPage)));
 
-    await screen.findByRole('heading', { name: 'Maintenance plans', level: 1 });
-    const createButton = screen.queryByRole('button', { name: 'Create plan' });
-    if (canCreate) {
-      expect(createButton).toBeInTheDocument();
-    } else {
-      expect(createButton).not.toBeInTheDocument();
-    }
-  });
+      renderAt('/app/plants');
 
-  it('reaches the plans page through the PLANS nav item', async () => {
+      expect(
+        await screen.findByRole('heading', { name: 'Plants', level: 1 }),
+      ).toBeInTheDocument();
+      expect(await screen.findByText('Alexandria Plant')).toBeInTheDocument();
+
+      await user.click(screen.getByRole('button', { name: 'Add plant' }));
+      expect(
+        await screen.findByRole('dialog', { name: 'Add plant' }),
+      ).toBeInTheDocument();
+      await user.keyboard('{Escape}');
+
+      await user.click(
+        screen.getByRole('button', { name: 'Edit Alexandria Plant' }),
+      );
+      expect(
+        await screen.findByRole('dialog', { name: 'Edit Alexandria Plant' }),
+      ).toBeInTheDocument();
+      await user.keyboard('{Escape}');
+
+      await user.click(
+        screen.getByRole('button', { name: 'Delete Alexandria Plant' }),
+      );
+      expect(
+        await screen.findByRole('dialog', { name: 'Delete Alexandria Plant?' }),
+      ).toBeInTheDocument();
+    },
+  );
+
+  it('reaches /plants from the PLANTS nav item', async () => {
     const user = userEvent.setup();
-    renderRouterAs('TECHNICIAN', '/app/account');
+    signInAs('SUPERVISOR');
+    server.use(http.get('/plants', () => HttpResponse.json(plantsPage)));
 
-    const nav = await screen.findByRole('navigation', { name: 'Main' });
-    await user.click(within(nav).getByRole('link', { name: 'PLANS' }));
+    renderAt('/app/account');
+    await screen.findByText('Account');
 
-    expect(
-      await screen.findByRole('heading', {
-        name: 'Maintenance plans',
-        level: 1,
-      }),
-    ).toBeInTheDocument();
-    expect(window.location.pathname).toBe('/app/plans');
-    expect(within(nav).getByRole('link', { name: 'PLANS' })).toHaveAttribute(
-      'aria-current',
-      'page',
-    );
-  });
-  it('keeps PLANS current on a plan page and returns to the list from it', async () => {
-    const user = userEvent.setup();
-    server.use(
-      http.get('/maintenance-plans/plan-1', () =>
-        HttpResponse.json({
-          id: 'plan-1',
-          assetId: 'asset-1',
-          name: 'Quarterly lubrication',
-          intervalDays: 90,
-          lastCompletedAt: null,
-          nextDueAt: '2026-12-01T00:00:00.000Z',
-          active: true,
-          tasks: [],
-        }),
-      ),
-      http.get('/assets/asset-1', () =>
-        HttpResponse.json({
-          id: 'asset-1',
-          assetTypeId: 'type-1',
-          locationId: 'location-1',
-          tag: 'PUMP-01',
-          manufacturer: null,
-          model: null,
-          criticality: 'HIGH',
-          status: 'OPERATIONAL',
-          installedAt: null,
-        }),
-      ),
-      http.get('/work-orders', () => HttpResponse.json(emptyPage)),
-    );
-
-    renderRouterAs('VIEWER', '/app/plans/plan-1');
-
-    await screen.findByRole('heading', { name: 'Quarterly lubrication' });
     const nav = screen.getByRole('navigation', { name: 'Main' });
-    expect(within(nav).getByRole('link', { name: 'PLANS' })).toHaveAttribute(
-      'aria-current',
-      'page',
-    );
-
-    await user.click(
-      screen.getByRole('button', { name: /Maintenance plans$/ }),
-    );
+    await user.click(within(nav).getByRole('link', { name: 'PLANTS' }));
 
     expect(
-      await screen.findByRole('heading', {
-        name: 'Maintenance plans',
-        level: 1,
-      }),
+      await screen.findByRole('heading', { name: 'Plants', level: 1 }),
     ).toBeInTheDocument();
-    expect(window.location.pathname).toBe('/app/plans');
+    expect(window.location.pathname).toBe('/app/plants');
   });
 });

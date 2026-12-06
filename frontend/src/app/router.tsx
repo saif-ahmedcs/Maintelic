@@ -9,6 +9,7 @@ import { Skeleton } from '../design/Skeleton';
 import NotPermittedPage from './NotPermittedPage';
 import NotFoundPage from './NotFoundPage';
 import LoginPage from '../features/auth/LoginPage';
+import { can } from '../lib/auth/roles';
 
 const OverviewPage = lazy(() => import('../features/overview/OverviewPage'));
 const AssetsListPage = lazy(() => import('../features/assets/AssetsListPage'));
@@ -33,6 +34,7 @@ const TelemetryPage = lazy(() => import('../features/telemetry/TelemetryPage'));
 const AlertsPage = lazy(() => import('../features/alerts/AlertsPage'));
 const AuditPage = lazy(() => import('../features/audit/AuditPage'));
 const UsersPage = lazy(() => import('../features/users/UsersPage'));
+const PlantsPage = lazy(() => import('../features/plants/PlantsPage'));
 const LocationsPage = lazy(() => import('../features/locations/LocationsPage'));
 const AssetTypesPage = lazy(
   () => import('../features/asset-types/AssetTypesPage'),
@@ -111,6 +113,14 @@ export function AppRouter() {
               element={routeBoundary(
                 <RequireRole roles={['ADMIN', 'SUPERVISOR']}>
                   <AuditPage />
+                </RequireRole>,
+              )}
+            />
+            <Route
+              path="plants"
+              element={routeBoundary(
+                <RequireRole allow={can.managePlants}>
+                  <PlantsPage />
                 </RequireRole>,
               )}
             />

@@ -3,7 +3,7 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { RequireRole } from './RequireRole';
 import { useSession } from '../lib/auth/session';
-import type { Role } from '../lib/auth/roles';
+import { can, type Role } from '../lib/auth/roles';
 
 vi.mock('../lib/auth/session', () => ({
   useSession: vi.fn(),
@@ -85,5 +85,62 @@ describe('RequireRole', () => {
     renderGuarded(['ADMIN', 'SUPERVISOR']);
 
     expect(screen.getByText('audit log')).toBeInTheDocument();
+  });
+});
+
+describe('RequireRole with an `allow` permission', () => {
+  function renderAllowed(allow: (roles: Role[]) => boolean) {
+    return render(
+      <MemoryRouter initialEntries={['/plants']}>
+        <Routes>
+          <Route
+            path="/plants"
+            element={
+              <RequireRole allow={allow}>
+                <div>plants page</div>
+              </RequireRole>
+            }
+          />
+          <Route path="/not-permitted" element={<div>not permitted</div>} />
+        </Routes>
+      </MemoryRouter>,
+    );
+  }
+
+  it.each<[Role]>([['ADMIN'], ['SUPERVISOR']])(
+    'renders the content for a %s when the permission allows it',
+    (role) => {
+      mockedUseSession.mockReturnValue({
+        status: 'authenticated',
+        user: { id: 'user-1', email: 'user@plant.example', roles: [role] },
+      });
+
+      renderAllowed(can.managePlants);
+
+      expect(screen.getByText('plants page')).toBeInTheDocument();
+    },
+  );
+
+  it.each<[Role]>([['TECHNICIAN'], ['VIEWER']])(
+    'redirects a %s to /not-permitted when the permission denies it',
+    (role) => {
+      mockedUseSession.mockReturnValue({
+        status: 'authenticated',
+        user: { id: 'user-1', email: 'user@plant.example', roles: [role] },
+      });
+
+      renderAllowed(can.managePlants);
+
+      expect(screen.getByText('not permitted')).toBeInTheDocument();
+      expect(screen.queryByText('plants page')).not.toBeInTheDocument();
+    },
+  );
+
+  it('redirects to /not-permitted when there is no user yet', () => {
+    mockedUseSession.mockReturnValue({ status: 'restoring', user: null });
+
+    renderAllowed(can.managePlants);
+
+    expect(screen.getByText('not permitted')).toBeInTheDocument();
   });
 });
