@@ -5,7 +5,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { DataSource, EntityManager, Repository } from 'typeorm';
+import { DataSource, EntityManager, In, Not, Repository } from 'typeorm';
 import { Asset, AssetStatus } from '../assets/entities/asset.entity';
 import { AuditService } from '../audit/audit.service';
 import { RequestUser } from '../auth/interfaces/request-user.interface';
@@ -34,7 +34,10 @@ import {
   WorkOrderSource,
   WorkOrderStatus,
 } from './entities/work-order.entity';
-import { assertValidWorkOrderTransition } from './work-order-lifecycle';
+import {
+  ACTIVE_WORK_ORDER_STATUSES,
+  assertValidWorkOrderTransition,
+} from './work-order-lifecycle';
 
 const ASSIGNABLE_STATUSES: WorkOrderStatus[] = [
   WorkOrderStatus.OPEN,
@@ -165,6 +168,7 @@ export class WorkOrdersService {
   private async restoreAssetAfterCompletion(
     manager: EntityManager,
     assetId: string,
+    completedWorkOrderId: string,
   ): Promise<{
     savedAsset: Asset;
     assetStatusBefore: AssetStatus;
@@ -172,7 +176,18 @@ export class WorkOrdersService {
   }> {
     const asset = await this.lockAsset(manager, assetId);
     const assetStatusBefore = asset.status;
+
+    const hasOtherActiveAutoWorkOrder = await manager.exists(WorkOrder, {
+      where: {
+        assetId,
+        source: WorkOrderSource.AUTO,
+        status: In(ACTIVE_WORK_ORDER_STATUSES),
+        id: Not(completedWorkOrderId),
+      },
+    });
+
     const assetStatusChanged =
+      !hasOtherActiveAutoWorkOrder &&
       assetStatusBefore !== AssetStatus.OPERATIONAL &&
       assetStatusBefore !== AssetStatus.DECOMMISSIONED;
     let savedAsset = asset;
@@ -525,7 +540,11 @@ export class WorkOrdersService {
       savedWorkOrder.workOrderParts = createdParts;
 
       const { savedAsset, assetStatusBefore, assetStatusChanged } =
-        await this.restoreAssetAfterCompletion(manager, workOrder.assetId);
+        await this.restoreAssetAfterCompletion(
+          manager,
+          workOrder.assetId,
+          workOrder.id,
+        );
 
       if (workOrder.maintenancePlanId) {
         await this.advanceMaintenancePlan(manager, workOrder.maintenancePlanId);

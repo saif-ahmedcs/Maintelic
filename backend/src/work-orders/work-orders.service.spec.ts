@@ -18,6 +18,7 @@ describe('WorkOrdersService.complete', () => {
   let manager: {
     findOne: jest.Mock;
     findOneBy: jest.Mock;
+    exists: jest.Mock;
     create: jest.Mock;
     save: jest.Mock;
     createQueryBuilder: jest.Mock;
@@ -97,6 +98,7 @@ describe('WorkOrdersService.complete', () => {
         return null;
       }),
       findOneBy: jest.fn(async () => null),
+      exists: jest.fn(async () => false),
       create: jest.fn((_entity, plain) => plain),
       save: jest.fn(async (entity) => entity),
     };
@@ -294,6 +296,57 @@ describe('WorkOrdersService.complete', () => {
         newStatus: AssetStatus.OPERATIONAL,
       }),
     );
+  });
+
+  describe('another active AUTO work order on the same asset', () => {
+    beforeEach(() => {
+      manager.exists.mockResolvedValue(true);
+    });
+
+    it('checks only other active AUTO work orders of the asset, after locking it', async () => {
+      await service.complete('wo-1', {}, technician);
+
+      expect(manager.exists).toHaveBeenCalledTimes(1);
+      const [entity, options] = manager.exists.mock.calls[0];
+      expect(entity).toBe(WorkOrder);
+      expect(options.where).toEqual(
+        expect.objectContaining({ assetId: 'asset-1', source: 'AUTO' }),
+      );
+      expect(manager.exists.mock.invocationCallOrder[0]).toBeGreaterThan(
+        assetLockQb.getOne.mock.invocationCallOrder[0],
+      );
+    });
+
+    it('keeps a CRITICAL asset CRITICAL and keeps its notification', async () => {
+      const result = await service.complete('wo-1', {}, technician);
+
+      expect(result.status).toBe(WorkOrderStatus.COMPLETED);
+      expect(asset.status).toBe(AssetStatus.CRITICAL);
+      expect(manager.save).not.toHaveBeenCalledWith(
+        expect.objectContaining({ id: 'asset-1' }),
+      );
+      expect(assetHistoryService.record).not.toHaveBeenCalled();
+      expect(auditService.record).not.toHaveBeenCalledWith(
+        manager,
+        expect.objectContaining({ action: 'STATUS_CHANGE' }),
+      );
+      expect(notificationsService.resolveActive).not.toHaveBeenCalledWith(
+        manager,
+        'CRITICAL_ASSET',
+        'Asset',
+        'asset-1',
+      );
+    });
+
+    it('still completes the work order and advances its plan', async () => {
+      await service.complete('wo-1', {}, technician);
+
+      expect(plan.lastCompletedAt).toBeInstanceOf(Date);
+      expect(auditService.record).toHaveBeenCalledWith(
+        manager,
+        expect.objectContaining({ action: 'COMPLETE' }),
+      );
+    });
   });
 
   describe('notification reconciliation on completion', () => {
