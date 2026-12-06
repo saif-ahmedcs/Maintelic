@@ -412,7 +412,7 @@ export class WorkOrdersService {
 
       const before = { status: workOrder.status };
       workOrder.status = WorkOrderStatus.IN_PROGRESS;
-      workOrder.startedAt = new Date();
+      workOrder.startedAt ??= new Date();
       workOrder.blockReason = null;
       const saved = await manager.save(workOrder);
 

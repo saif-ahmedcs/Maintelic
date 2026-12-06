@@ -764,6 +764,26 @@ describe('WorkOrdersService.complete', () => {
       expect(result.status).toBe(WorkOrderStatus.IN_PROGRESS);
       expect(result.blockReason).toBeNull();
     });
+
+    it('keeps the original startedAt when a BLOCKED work order is resumed', async () => {
+      const firstStart = new Date('2026-01-01T08:00:00.000Z');
+      workOrder.status = WorkOrderStatus.BLOCKED;
+      workOrder.startedAt = firstStart;
+
+      const result = await service.start('wo-1', technician);
+
+      expect(result.status).toBe(WorkOrderStatus.IN_PROGRESS);
+      expect(result.startedAt).toBe(firstStart);
+    });
+
+    it('sets startedAt the first time a work order is started', async () => {
+      workOrder.status = WorkOrderStatus.ASSIGNED;
+      workOrder.startedAt = null;
+
+      const result = await service.start('wo-1', technician);
+
+      expect(result.startedAt).toBeInstanceOf(Date);
+    });
   });
 });
 
