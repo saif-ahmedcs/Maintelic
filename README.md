@@ -3,7 +3,8 @@
 
   <p><em>From sensor reading to closed work order, with every step audited.</em></p>
 
-  <p>Maintelic is an industrial maintenance platform that ingests MQTT sensor telemetry, detects overheating equipment, and runs work orders, spare-part inventory, and alerts from one transactional core.</p>
+  <p>Maintelic is an industrial maintenance and asset management platform built to help teams catch problems earlier and manage the entire maintenance process in one place. It monitors equipment telemetry through an event-driven pipeline, automatically generates work orders when abnormal conditions are detected, and enriches alerts with optional AI-generated diagnostic notes. It also schedules preventive maintenance, manages spare parts inventory, and records every action, giving each asset a clear maintenance history.
+</p>
 
   <br/>
 
@@ -40,7 +41,6 @@
   - [Background Processing](#background-processing)
 - [Architecture](#architecture)
 - [Engineering & Reliability](#engineering--reliability)
-- [Scope & Known Limits](#scope--known-limits)
 - [Technology Stack](#technology-stack)
 - [Testing & Verification](#testing--verification)
 - [Project Structure](#project-structure)
