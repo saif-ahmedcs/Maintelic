@@ -53,7 +53,7 @@ export class ConditionMonitoringService {
 
     const recent = await this.readingRepo.find({
       where: { assetId },
-      order: { ingestedAt: 'DESC' },
+      order: { recordedAt: 'DESC', ingestedAt: 'DESC', id: 'DESC' },
       take: CONSECUTIVE_HOT_READINGS_REQUIRED,
     });
 

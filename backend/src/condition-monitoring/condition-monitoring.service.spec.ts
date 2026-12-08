@@ -42,18 +42,120 @@ describe('ConditionMonitoringService', () => {
     );
   });
 
-  it('selects the "most recent" readings by server-assigned ingestedAt, not the publisher-controlled recordedAt', async () => {
+  it('selects the most recent readings by recordedAt, with ingestedAt then id as tie-breakers', async () => {
     await service.evaluateAsset('asset-1');
 
     expect(readingRepo.find).toHaveBeenCalledWith(
       expect.objectContaining({
         where: { assetId: 'asset-1' },
-        order: { ingestedAt: 'DESC' },
+        order: { recordedAt: 'DESC', ingestedAt: 'DESC', id: 'DESC' },
         take: 3,
       }),
     );
+    // Key order matters: recordedAt must be the primary sort key.
     const callArgs = readingRepo.find.mock.calls[0][0];
-    expect(callArgs.order).not.toHaveProperty('recordedAt');
+    expect(Object.keys(callArgs.order)).toEqual([
+      'recordedAt',
+      'ingestedAt',
+      'id',
+    ]);
+  });
+
+  describe('readings inserted out of recorded order (e.g. after a Postgres outage)', () => {
+    interface Row {
+      id: string;
+      temperature: number;
+      recordedAt: Date;
+      ingestedAt: Date;
+    }
+
+    /**
+     * Makes readingRepo.find behave like the database: apply the requested
+     * `order` (in key order) and `take` to rows listed in insertion order.
+     */
+    function seedRows(rows: Row[]) {
+      readingRepo.find.mockImplementation(async (options: any) => {
+        const keys = Object.keys(options.order) as Array<keyof Row>;
+        const sorted = [...rows].sort((a, b) => {
+          for (const key of keys) {
+            const av = a[key] instanceof Date ? +a[key] : a[key];
+            const bv = b[key] instanceof Date ? +b[key] : b[key];
+            if (av === bv) continue;
+            const cmp = av < bv ? -1 : 1;
+            return options.order[key] === 'DESC' ? -cmp : cmp;
+          }
+          return 0;
+        });
+        return sorted.slice(0, options.take);
+      });
+    }
+
+    // Rows are listed in INSERTION order; `t` is the recorded second.
+    const rows = (...spec: Array<[number, number]>): Row[] =>
+      spec.map(([temperature, t], i) => ({
+        id: `r${i}`,
+        temperature,
+        recordedAt: new Date(Date.UTC(2026, 0, 1, 0, 0, t)),
+        ingestedAt: new Date(Date.UTC(2026, 0, 1, 1, 0, i)),
+      }));
+
+    it('does not raise an alert when no 3 consecutive hot readings were ever recorded', async () => {
+      // Recorded order (88, 88, 50, 88, 88, 50): never 3 hot in a row.
+      // The two cool readings were inserted first; the deferred hot ones were
+      // inserted afterwards, so the 3 most recently *inserted* rows are all
+      // hot even though the 3 newest *recorded* readings are 50, 88, 88.
+      seedRows(
+        rows(
+          [50, 3], // t=3  cool
+          [50, 6], // t=6  cool (newest)
+          [88, 1], // t=1  hot, deferred
+          [88, 2], // t=2  hot, deferred
+          [88, 4], // t=4  hot, deferred
+          [88, 5], // t=5  hot, deferred
+        ),
+      );
+
+      await service.evaluateAsset('asset-1');
+
+      expect(workOrderRepo.exists).not.toHaveBeenCalled();
+      expect(dataSource.transaction).not.toHaveBeenCalled();
+    });
+
+    it('does not raise an alert when the newest recorded reading is cool, even if 3 older hot readings arrive after it', async () => {
+      seedRows(
+        rows(
+          [50, 10], // newest recorded, inserted first
+          [90, 7], // older hot readings arrive late
+          [90, 8],
+          [90, 9],
+        ),
+      );
+
+      await service.evaluateAsset('asset-1');
+
+      expect(dataSource.transaction).not.toHaveBeenCalled();
+    });
+
+    it('still raises an alert for 3 genuinely consecutive hot readings that were inserted out of order', async () => {
+      dataSource.manager.findOne.mockResolvedValue({
+        id: 'asset-1',
+        status: AssetStatus.OPERATIONAL,
+      });
+      // Recorded order: 50, 90, 90, 90 (newest). Inserting by arrival would
+      // pick the newest hot reading plus the old cool one and miss the alert.
+      seedRows(
+        rows(
+          [90, 4], // newest, inserted first
+          [50, 1], // older cool reading
+          [90, 2], // hot, deferred
+          [90, 3], // hot, deferred
+        ),
+      );
+
+      await service.evaluateAsset('asset-1');
+
+      expect(dataSource.transaction).toHaveBeenCalledTimes(1);
+    });
   });
 
   it('does nothing further once the rule does not trip', async () => {

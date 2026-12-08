@@ -139,7 +139,7 @@ Sensors publish JSON readings (`assetId`, `temperature`, `vibration`, `pressure`
 - **Storage.** Readings land in `telemetry_readings` with both `recorded_at` (device time) and `ingested_at` (server time), indexed by asset and time.
 - **Latest-reading cache.** The newest reading per asset is cached in Redis under `telemetry:latest:<assetId>` and never overwritten by an older one. Reads fall back to PostgreSQL when the cache is empty or unavailable.
 - **Reads.** The API serves the latest reading per asset, a paginated history, a batch endpoint returning the latest reading for up to 50 assets in a single query, and a summary of readings received over a window.
-- **The rule.** One rule is implemented: an asset trips when its three most recent readings, ordered by `ingested_at`, are all strictly above 80 °C. Ordering by ingestion time means a replayed backlog of old readings cannot make a recovered asset look hot or hide a hot one. Vibration and pressure are stored and exposed but have no rules yet.
+- **The rule.** One rule is implemented: an asset trips when its three most recent readings, ordered by `recorded_at` (with `ingested_at`, then `id`, only as tie-breakers), are all strictly above 80 °C. Ordering by recorded time means readings that arrive late or out of order, whether a replayed backlog or a retry queue draining after a Postgres outage, cannot displace newer readings, so they can neither make a recovered asset look hot nor hide a hot one. Vibration and pressure are stored and exposed but have no rules yet.
 - **Optional diagnostic note.** With `AI_INSIGHTS_ENABLED=true`, a short advisory note is requested from Groq and attached to the alert and work order when the rule trips. The overdue-maintenance and low-stock checks request one for their alerts too. It is purely informational: the rule decides, and the call has a hard timeout and a null fallback (see [Engineering & Reliability](#engineering--reliability)). It is off by default.
 
 A bundled simulator publishes one reading per second for five seeded assets. Three stay in a steady band; two drift upward at 0.6 °C per tick toward a cap of 95 °C, so the full alert path can be watched end to end within about a minute of starting the stack.
@@ -313,7 +313,7 @@ sequenceDiagram
         PQ->>Q: Enqueue evaluation job
     end
     Q->>W: Deliver job
-    W->>PG: Read the 3 latest readings, ordered by ingested_at
+    W->>PG: Read the 3 latest readings, ordered by recorded_at
     opt All three above 80 C and no live alert or open AUTO order
         W->>W: Optional AI note (time-limited, failure-tolerant)
         W->>PG: One transaction: lock asset, set CRITICAL, create AUTO work order, alert, audit, history
@@ -438,7 +438,7 @@ The frontend is a Vite-built React app served under `/app/`, styled with a hand-
 - The subscriber uses a fixed client ID, QoS 1, and a non-clean session, so the broker queues messages published while the backend is offline. The broker is configured to hold up to 100,000 queued messages per client for up to a day and to persist state to disk periodically.
 - Postgres errors are classified by SQLSTATE. Transient failures (connection loss, serialization, timeouts) are handed to a durable queue with up to 1000 attempts and capped, jittered backoff. Permanent failures are logged and not retried. A unique violation is treated as success, which makes retries idempotent because the reading ID is generated before the first insert and reused as the job ID.
 - If a reading can be neither inserted nor queued, the system logs a `TELEMETRY READING LOST` error with the full payload rather than failing silently.
-- The `recordedAt` window and ordering the rule by ingestion time keep a replayed backlog from corrupting evaluation.
+- The `recordedAt` window and ordering the rule by recorded time keep a replayed backlog, or readings deferred through the persistence queue during an outage, from corrupting evaluation.
 
 ### Atomic business writes with an append-only audit trail
 
