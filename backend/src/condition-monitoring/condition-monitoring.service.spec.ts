@@ -1,4 +1,10 @@
 import { Asset, AssetStatus } from '../assets/entities/asset.entity';
+import {
+  WorkOrder,
+  WorkOrderPriority,
+  WorkOrderSource,
+  WorkOrderStatus,
+} from '../work-orders/entities/work-order.entity';
 import { ConditionMonitoringService } from './condition-monitoring.service';
 
 describe('ConditionMonitoringService', () => {
@@ -184,22 +190,24 @@ describe('ConditionMonitoringService', () => {
     expect(dataSource.transaction).not.toHaveBeenCalled();
   });
 
-  it('does not create a duplicate notification when one is already active, even if the auto work order was cancelled', async () => {
+  it('only an active AUTO work order suppresses: the check is scoped to source AUTO and active statuses', async () => {
     readingRepo.find.mockResolvedValue([
       { temperature: 90 },
       { temperature: 90 },
       { temperature: 90 },
     ]);
-    workOrderRepo.exists.mockResolvedValue(false);
-    notificationsService.hasActiveNotification.mockResolvedValue(true);
+    workOrderRepo.exists.mockResolvedValue(true);
 
     await service.evaluateAsset('asset-1');
 
-    expect(notificationsService.hasActiveNotification).toHaveBeenCalledWith(
-      'CRITICAL_ASSET',
-      'Asset',
-      'asset-1',
-    );
+    expect(workOrderRepo.exists).toHaveBeenCalledWith({
+      where: {
+        assetId: 'asset-1',
+        source: 'AUTO',
+        status: expect.anything(),
+      },
+    });
+    expect(notificationsService.hasActiveNotification).not.toHaveBeenCalled();
     expect(dataSource.transaction).not.toHaveBeenCalled();
   });
 
@@ -267,6 +275,7 @@ describe('ConditionMonitoringService', () => {
         findOne: jest.fn(async () => txAsset),
         create: jest.fn((_e: unknown, plain: object) => plain),
         save: jest.fn(async (e: object) => ({ id: 'x', ...e })),
+        getRepository: jest.fn(() => ({ exists: jest.fn(async () => false) })),
       };
       dataSource.transaction.mockImplementation((cb: any) => cb(txManager));
 
@@ -287,15 +296,23 @@ describe('ConditionMonitoringService', () => {
   describe('notification lifecycle / recurrence', () => {
     const hot = [{ temperature: 90 }, { temperature: 90 }, { temperature: 90 }];
     let txAsset: { id: string; tag: string; status: AssetStatus };
-    let txManager: { findOne: jest.Mock; create: jest.Mock; save: jest.Mock };
+    let txWorkOrderExists: jest.Mock;
+    let txManager: {
+      findOne: jest.Mock;
+      create: jest.Mock;
+      save: jest.Mock;
+      getRepository: jest.Mock;
+    };
 
     beforeEach(() => {
       readingRepo.find.mockResolvedValue(hot);
       txAsset = { id: 'asset-1', tag: 'A-1', status: AssetStatus.OPERATIONAL };
+      txWorkOrderExists = jest.fn(async () => false);
       txManager = {
         findOne: jest.fn(async () => txAsset),
         create: jest.fn((_e: unknown, plain: object) => plain),
         save: jest.fn(async (e: object) => ({ id: 'x', ...e })),
+        getRepository: jest.fn(() => ({ exists: txWorkOrderExists })),
       };
       dataSource.transaction.mockImplementation((cb: any) => cb(txManager));
     });
@@ -316,17 +333,61 @@ describe('ConditionMonitoringService', () => {
       expect(notificationsService.resolveActive).not.toHaveBeenCalled();
     });
 
-    it('still suppresses duplicates while the asset really is CRITICAL with an active notification', async () => {
+    it('re-raises a work order when the asset is CRITICAL with an open alert but no active AUTO work order (cancelled), without duplicating the alert', async () => {
       dataSource.manager.findOne.mockResolvedValue({
         id: 'asset-1',
         status: AssetStatus.CRITICAL,
       });
+      txAsset.status = AssetStatus.CRITICAL;
       notificationsService.hasActiveNotification.mockResolvedValue(true);
 
       await service.evaluateAsset('asset-1');
 
-      expect(dataSource.transaction).not.toHaveBeenCalled();
+      expect(dataSource.transaction).toHaveBeenCalledTimes(1);
+      // A new AUTO work order is opened...
+      expect(txManager.create).toHaveBeenCalledWith(
+        WorkOrder,
+        expect.objectContaining({
+          assetId: 'asset-1',
+          source: WorkOrderSource.AUTO,
+          status: WorkOrderStatus.OPEN,
+          priority: WorkOrderPriority.CRITICAL,
+        }),
+      );
+      expect(auditService.record).toHaveBeenCalledWith(
+        txManager,
+        expect.objectContaining({
+          entityType: 'WorkOrder',
+          action: 'AUTO_CREATE',
+        }),
+      );
+      // ...but the open alert is kept: no second notification, no resolve.
       expect(notificationsService.record).not.toHaveBeenCalled();
+      expect(notificationsService.resolveActive).not.toHaveBeenCalled();
+      // The asset is already CRITICAL: no redundant status change is recorded.
+      expect(txAsset.status).toBe(AssetStatus.CRITICAL);
+      expect(assetHistoryService.record).not.toHaveBeenCalled();
+      expect(auditService.record).not.toHaveBeenCalledWith(
+        txManager,
+        expect.objectContaining({ entityType: 'Asset' }),
+      );
+    });
+
+    it('re-raises a work order for a CRITICAL asset whose alert was already resolved, with a fresh alert', async () => {
+      dataSource.manager.findOne.mockResolvedValue({
+        id: 'asset-1',
+        status: AssetStatus.CRITICAL,
+      });
+      txAsset.status = AssetStatus.CRITICAL;
+      notificationsService.hasActiveNotification.mockResolvedValue(false);
+
+      await service.evaluateAsset('asset-1');
+
+      expect(txManager.create).toHaveBeenCalledWith(
+        WorkOrder,
+        expect.objectContaining({ source: WorkOrderSource.AUTO }),
+      );
+      expect(notificationsService.record).toHaveBeenCalledTimes(1);
     });
 
     it('treats an active notification as stale when the asset is no longer critical: resolves it and raises a new alert', async () => {
@@ -349,30 +410,25 @@ describe('ConditionMonitoringService', () => {
       expect(notificationsService.record).toHaveBeenCalledTimes(1);
     });
 
-    it('concurrency: a competing worker already raised the alert -> authoritative re-check under the lock creates nothing', async () => {
+    it('concurrency: a competing worker already opened an AUTO work order -> authoritative re-check under the lock creates nothing', async () => {
       dataSource.manager.findOne.mockResolvedValue({
         id: 'asset-1',
         status: AssetStatus.OPERATIONAL,
         tag: 'A-1',
       });
-      // outside the tx nothing is active; inside, the other worker's commit is visible
-      notificationsService.hasActiveNotification
-        .mockResolvedValueOnce(false)
-        .mockResolvedValueOnce(true);
+      // outside the tx no active AUTO work order; inside, the other worker's
+      // commit is visible
+      workOrderRepo.exists.mockResolvedValue(false);
+      txWorkOrderExists.mockResolvedValue(true);
       txAsset.status = AssetStatus.CRITICAL;
 
       await service.evaluateAsset('asset-1');
 
-      expect(
-        notificationsService.hasActiveNotification,
-      ).toHaveBeenLastCalledWith(
-        'CRITICAL_ASSET',
-        'Asset',
-        'asset-1',
-        txManager,
-      );
+      expect(txManager.getRepository).toHaveBeenCalledWith(WorkOrder);
+      expect(txWorkOrderExists).toHaveBeenCalledTimes(1);
       expect(txManager.save).not.toHaveBeenCalled();
       expect(notificationsService.record).not.toHaveBeenCalled();
+      expect(auditService.record).not.toHaveBeenCalled();
     });
   });
 });

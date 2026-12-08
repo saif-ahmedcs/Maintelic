@@ -148,7 +148,7 @@ A bundled simulator publishes one reading per second for five seeded assets. Thr
 
 A work order has one of three sources, recorded on the order itself: `MANUAL`, `PLANNED`, or `AUTO`.
 
-- **`AUTO` (condition monitoring).** When the rule trips, the worker creates a `CRITICAL`-priority order in the same transaction that sets the asset to `CRITICAL`. It is suppressed when the asset is decommissioned, when an open `AUTO` order already exists, or when a live critical alert is already active. A partial unique index backs this up at the database level.
+- **`AUTO` (condition monitoring).** When the rule trips, the worker creates a `CRITICAL`-priority order in the same transaction that sets the asset to `CRITICAL`. It is suppressed only when the asset is decommissioned or an active `AUTO` order already exists. An open critical alert or a `CRITICAL` asset status does not suppress it: if the `AUTO` order is cancelled while the asset keeps running hot, the next tripping reading opens a new `AUTO` order and keeps the existing alert instead of duplicating it. A partial unique index backs this up at the database level.
 - **`PLANNED` (maintenance plans).** A plan defines a recurring interval in days for an asset. An hourly job finds active plans whose `nextDueAt` has passed, creates a `MEDIUM`-priority order if the plan has no active order and none already raised for the current due cycle, and raises an overdue-maintenance alert. A planned order can also be created manually from a plan.
 - **`MANUAL`.** Created by technicians, supervisors, or admins.
 
@@ -326,7 +326,7 @@ The reading is written to PostgreSQL first and the evaluation job is enqueued on
 
 ```mermaid
 flowchart TD
-    T["Telemetry evaluation job<br/>3 consecutive readings above 80 C"] --> G{"Asset decommissioned,<br/>open AUTO order, or<br/>live critical alert?"}
+    T["Telemetry evaluation job<br/>3 consecutive readings above 80 C"] --> G{"Asset decommissioned or<br/>active AUTO order?"}
     G -->|"yes"| X["No new alert"]
     G -->|"no"| A["Transaction: lock asset"]
     A --> A1["Asset becomes CRITICAL<br/>state history + audit"]
@@ -427,7 +427,7 @@ The frontend is a Vite-built React app served under `/app/`, styled with a hand-
 
 **Problem.** The rule can trip repeatedly while an asset stays hot, jobs retry, and more than one worker could evaluate the same asset. Without a guard, each would open its own work order.
 
-**Solution.** Three layers: a cheap pre-check skips assets that already have an open `AUTO` order or a live critical alert; the creation path takes a pessimistic lock on the asset row; and a partial unique index (`IDX_work_orders_one_open_auto_per_asset`) on open `AUTO` orders makes a second one impossible at the database level. The index is the authoritative guard; the other two avoid the work.
+**Solution.** Three layers: a cheap pre-check skips assets that already have an active `AUTO` order; the creation path takes a pessimistic lock on the asset row and repeats that check under the lock; and a partial unique index (`IDX_work_orders_one_open_auto_per_asset`) on open `AUTO` orders makes a second one impossible at the database level. The index is the authoritative guard; the other two avoid the work. A live critical alert is deliberately not part of the pre-check: after an `AUTO` order is cancelled the alert stays open and the asset stays `CRITICAL`, and the next tripping reading must still be able to open a replacement order.
 
 ### Telemetry that survives restarts and database blips
 

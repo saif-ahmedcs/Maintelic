@@ -61,7 +61,7 @@ export class ConditionMonitoringService {
       return;
     }
 
-    if (await this.shouldSuppressAlert(assetId, current)) {
+    if (await this.hasActiveAutoWorkOrder(this.workOrderRepo, assetId)) {
       return;
     }
 
@@ -72,33 +72,17 @@ export class ConditionMonitoringService {
     );
   }
 
-  private async shouldSuppressAlert(
+  private async hasActiveAutoWorkOrder(
+    repo: Pick<Repository<WorkOrder>, 'exists'>,
     assetId: string,
-    current: Asset | null,
   ): Promise<boolean> {
-    const [hasActiveAutoWorkOrder, hasActiveNotification] = await Promise.all([
-      this.workOrderRepo.exists({
-        where: {
-          assetId,
-          source: WorkOrderSource.AUTO,
-          status: In(ACTIVE_WORK_ORDER_STATUSES),
-        },
-      }),
-      this.notificationsService.hasActiveNotification(
-        NotificationType.CRITICAL_ASSET,
-        'Asset',
+    return repo.exists({
+      where: {
         assetId,
-      ),
-    ]);
-    if (hasActiveAutoWorkOrder) {
-      return true;
-    }
-
-    const notificationIsStale =
-      hasActiveNotification &&
-      !!current &&
-      current.status !== AssetStatus.CRITICAL;
-    return hasActiveNotification && !notificationIsStale;
+        source: WorkOrderSource.AUTO,
+        status: In(ACTIVE_WORK_ORDER_STATUSES),
+      },
+    });
   }
 
   private async generateAiNote(
@@ -161,34 +145,51 @@ export class ConditionMonitoringService {
       return;
     }
 
-    const stillActive = await this.notificationsService.hasActiveNotification(
-      NotificationType.CRITICAL_ASSET,
-      'Asset',
-      assetId,
-      manager,
-    );
-    if (stillActive) {
-      if (asset.status === AssetStatus.CRITICAL) {
-        return;
-      }
-      await this.notificationsService.resolveActive(
-        manager,
+    if (
+      await this.hasActiveAutoWorkOrder(
+        manager.getRepository(WorkOrder),
+        assetId,
+      )
+    ) {
+      return;
+    }
+
+    let keepExistingNotification = false;
+    const hasActiveNotification =
+      await this.notificationsService.hasActiveNotification(
         NotificationType.CRITICAL_ASSET,
         'Asset',
         assetId,
+        manager,
       );
+    if (hasActiveNotification) {
+      if (asset.status === AssetStatus.CRITICAL) {
+        keepExistingNotification = true;
+      } else {
+        await this.notificationsService.resolveActive(
+          manager,
+          NotificationType.CRITICAL_ASSET,
+          'Asset',
+          assetId,
+        );
+      }
     }
 
-    const savedAsset = await this.markAssetCritical(manager, asset);
+    const savedAsset =
+      asset.status === AssetStatus.CRITICAL
+        ? asset
+        : await this.markAssetCritical(manager, asset);
     const savedWorkOrder = await this.openAutoWorkOrder(
       manager,
       savedAsset,
       aiNote,
     );
-    await this.recordCriticalNotification(manager, savedAsset, aiNote);
+    if (!keepExistingNotification) {
+      await this.recordCriticalNotification(manager, savedAsset, aiNote);
+    }
 
     this.logger.warn(
-      `Condition monitoring: asset ${savedAsset.tag} (${savedAsset.id}) marked CRITICAL, work order ${savedWorkOrder.id} opened`,
+      `Condition monitoring: asset ${savedAsset.tag} (${savedAsset.id}) is CRITICAL, work order ${savedWorkOrder.id} opened${keepExistingNotification ? ' (existing alert kept)' : ''}`,
     );
   }
 

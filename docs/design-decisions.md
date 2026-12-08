@@ -35,6 +35,10 @@ WHERE "status" IN ('OPEN','ASSIGNED','IN_PROGRESS','BLOCKED')
 
 Two open auto-generated work orders for the same asset are structurally impossible, not just unlikely.
 
+### Only an active `AUTO` work order suppresses a new one
+
+The pre-check (and the repeat of it under the asset row lock) looks at one thing: does the asset have an `AUTO` work order in an active status? An open `CRITICAL_ASSET` notification or a `CRITICAL` asset status is not a reason to stay quiet. Cancelling an `AUTO` order does not change the asset's status or resolve its alert, so treating either as suppression left the asset `CRITICAL` with nobody assigned and nothing able to raise a replacement while it ran hot. When a hot reading arrives in that state, a new `AUTO` order is opened, the existing alert is kept rather than duplicated, and no redundant `CRITICAL` to `CRITICAL` status change is written to the audit log or asset history. A stale alert (open while the asset is no longer `CRITICAL`) is still resolved and replaced. This differs from planned maintenance, where a cancelled order is not re-raised within the same due cycle.
+
 ## Telemetry is inserted directly; only a failed insert goes through a queue
 
 A valid telemetry reading does three things on ingest: persist a row in `telemetry_readings`, write the "latest" value to Redis, and enqueue a `telemetry-processing` job for the condition-monitoring worker. The insert is a direct call inside the MQTT handler, not a queue hop: it's just an insert, not an analysis step, and queueing every reading a second time would be complexity without a benefit at this scale. The composite index `telemetry_readings(asset_id, recorded_at DESC)` keeps the realistic "recent readings for this asset" query fast without it.

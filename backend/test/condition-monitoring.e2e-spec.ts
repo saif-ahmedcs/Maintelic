@@ -22,8 +22,6 @@ describe('Condition Monitoring — hot-temperature rule (e2e)', () => {
   let plantId: string;
   let assetId: string;
 
-  // Shared between the two tests below: the second test's readings continue
-  // straight on from the first test's, on the same already-CRITICAL asset.
   let baseTime: number;
 
   beforeAll(async () => {
@@ -204,4 +202,61 @@ describe('Condition Monitoring — hot-temperature rule (e2e)', () => {
     const notifications = await getCriticalNotifications().expect(200);
     expect(notifications.body.data).toHaveLength(1);
   }, 20000);
+
+  it('re-raises an AUTO work order when the previous one was cancelled while the asset keeps running hot', async () => {
+    const before = await getAutoWorkOrders().expect(200);
+    expect(before.body.data).toHaveLength(1);
+    const cancelledId = before.body.data[0].id;
+
+    await request(app.getHttpServer())
+      .patch(`/work-orders/${cancelledId}/cancel`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .expect(200);
+
+    expect((await getAsset().expect(200)).body.status).toBe('CRITICAL');
+
+    const moreHotReadings = [5, 6, 7].map((n) => ({
+      assetId,
+      temperature: 86,
+      vibration: 2.5,
+      pressure: 6.2,
+      recordedAt: new Date(baseTime + n * 1000).toISOString(),
+    }));
+    for (const reading of moreHotReadings) {
+      mqttClient.publish(topic(), JSON.stringify(reading), { qos: 1 });
+    }
+
+    const reRaised = await poll(async () => {
+      const res = await getAutoWorkOrders();
+      if (res.status !== 200) return null;
+      const open = res.body.data.find(
+        (wo: { id: string; status: string }) =>
+          wo.id !== cancelledId && wo.status === 'OPEN',
+      );
+      return open ?? null;
+    });
+    expect(reRaised.priority).toBe('CRITICAL');
+    expect(reRaised.assetId).toBe(assetId);
+
+    await poll(async () => {
+      const res = await getLatest();
+      return res.status === 200 &&
+        res.body.recordedAt === moreHotReadings[2].recordedAt
+        ? res.body
+        : null;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+
+    const workOrders = await getAutoWorkOrders().expect(200);
+    expect(workOrders.body.data).toHaveLength(2);
+    const statuses = workOrders.body.data
+      .map((wo: { status: string }) => wo.status)
+      .sort();
+    expect(statuses).toEqual(['CANCELLED', 'OPEN']);
+
+    const notifications = await getCriticalNotifications().expect(200);
+    expect(notifications.body.data).toHaveLength(1);
+    expect(notifications.body.data[0].status).toBe('UNREAD');
+    expect((await getAsset().expect(200)).body.status).toBe('CRITICAL');
+  }, 30000);
 });
