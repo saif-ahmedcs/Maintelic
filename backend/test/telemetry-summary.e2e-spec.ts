@@ -15,15 +15,11 @@ describe('Telemetry Summary (e2e)', () => {
   let assetTwoId: string;
   let assetThreeId: string;
 
-  // /telemetry/summary counts readings globally (it has no asset filter), so
-  // this suite needs a time window no other suite writes into. Other suites
-  // insert readings at "now" or "now + 24h"; a fixed far-future instant keeps
-  // this fixture isolated no matter which order the suites run in, or how many
-  // times they have run against the same database.
   const since = '2100-01-01T00:00:00.000Z';
   const afterSince = [
     since,
     new Date(Date.parse(since) + 5 * 60 * 1000).toISOString(),
+    new Date(Date.parse(since) + 10 * 60 * 1000).toISOString(),
   ];
   const beforeSince = new Date(Date.parse(since) - 60 * 1000).toISOString();
 
@@ -107,7 +103,9 @@ describe('Telemetry Summary (e2e)', () => {
     await insertReading(assetOneId, afterSince[1]);
     await insertReading(assetTwoId, afterSince[0]);
     await insertReading(assetTwoId, afterSince[1]);
-    await insertReading(assetTwoId, afterSince[1]);
+    // (asset_id, recorded_at) is unique, so asset two's third reading needs
+    // its own timestamp.
+    await insertReading(assetTwoId, afterSince[2]);
     await insertReading(assetOneId, beforeSince);
     await insertReading(assetThreeId, beforeSince);
   });
@@ -138,7 +136,7 @@ describe('Telemetry Summary (e2e)', () => {
 
   it('excludes readings strictly before since (boundary is inclusive)', async () => {
     const justAfterFixture = new Date(
-      Date.parse(afterSince[1]) + 1000,
+      Date.parse(afterSince[afterSince.length - 1]) + 1000,
     ).toISOString();
 
     const res = await getSummary({ since: justAfterFixture }).expect(200);

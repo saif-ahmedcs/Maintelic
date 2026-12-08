@@ -21,6 +21,19 @@ export function getSqlState(err: unknown): string | undefined {
   return undefined;
 }
 
+export function getConstraintName(err: unknown): string | undefined {
+  const e = err as
+    | { driverError?: { constraint?: unknown } | null; constraint?: unknown }
+    | null
+    | undefined;
+  for (const candidate of [e?.driverError?.constraint, e?.constraint]) {
+    if (typeof candidate === 'string') {
+      return candidate;
+    }
+  }
+  return undefined;
+}
+
 export function classifyPersistError(err: unknown): PersistErrorKind {
   const sqlState = getSqlState(err);
   if (!sqlState) {

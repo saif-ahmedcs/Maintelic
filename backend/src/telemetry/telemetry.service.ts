@@ -11,11 +11,15 @@ import { REDIS_CLIENT } from '../redis/redis.module';
 import { TelemetryReadingDto } from './dto/telemetry-reading.dto';
 import { TelemetryReadingResponseDto } from './dto/telemetry-reading-response.dto';
 import { TelemetrySummaryResponseDto } from './dto/telemetry-summary-response.dto';
-import { TelemetryReading } from './entities/telemetry-reading.entity';
+import {
+  TELEMETRY_READING_NATURAL_KEY_INDEX,
+  TelemetryReading,
+} from './entities/telemetry-reading.entity';
 import { TelemetryJobData } from './interfaces/telemetry-job-data.interface';
 import { TelemetryPersistenceJobData } from './interfaces/telemetry-persistence-job-data.interface';
 import {
   classifyPersistError,
+  getConstraintName,
   TelemetryNotPersistedError,
 } from './telemetry-persist-error';
 import {
@@ -239,6 +243,11 @@ export class TelemetryService {
     } catch (err) {
       switch (classifyPersistError(err)) {
         case 'already-persisted':
+          if (getConstraintName(err) === TELEMETRY_READING_NATURAL_KEY_INDEX) {
+            this.logger.debug(
+              `Telemetry reading for asset ${reading.assetId} at ${reading.recordedAt} was already stored; treating the redelivery as persisted`,
+            );
+          }
           return { status: 'persisted' };
         case 'unknown-asset':
           this.logger.warn(

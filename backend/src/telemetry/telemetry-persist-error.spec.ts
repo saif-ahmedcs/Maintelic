@@ -1,5 +1,6 @@
 import {
   classifyPersistError,
+  getConstraintName,
   getSqlState,
   TelemetryNotPersistedError,
 } from './telemetry-persist-error';
@@ -88,5 +89,24 @@ describe('TelemetryNotPersistedError', () => {
     expect(err.readingId).toBe('reading-1');
     expect(err.cause).toBe(cause);
     expect(err.message).toContain('reading-1');
+  });
+});
+
+describe('getConstraintName', () => {
+  it('reads the constraint from a raw driver error or a wrapped QueryFailedError', () => {
+    expect(
+      getConstraintName(Object.assign(new Error('x'), { constraint: 'UQ_a' })),
+    ).toBe('UQ_a');
+    expect(
+      getConstraintName(
+        Object.assign(new Error('x'), { driverError: { constraint: 'UQ_b' } }),
+      ),
+    ).toBe('UQ_b');
+  });
+
+  it('returns undefined when there is none', () => {
+    expect(getConstraintName(new Error('x'))).toBeUndefined();
+    expect(getConstraintName(null)).toBeUndefined();
+    expect(getConstraintName({ constraint: 42 })).toBeUndefined();
   });
 });

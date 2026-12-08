@@ -12,6 +12,13 @@ import {
 const pgError = (code: string, message = `pg error ${code}`) =>
   Object.assign(new Error(message), { code });
 
+/** A unique violation on the (asset_id, recorded_at) index: a redelivery. */
+const redeliveryConflict = () =>
+  Object.assign(new Error('duplicate key value violates unique constraint'), {
+    code: '23505',
+    constraint: 'UQ_telemetry_readings_asset_id_recorded_at',
+  });
+
 describe('TelemetryService', () => {
   let service: TelemetryService;
   let readingRepo: {
@@ -251,6 +258,26 @@ describe('TelemetryService', () => {
       expect(queue.add).toHaveBeenCalledTimes(1);
     });
 
+    it('treats a redelivered reading (same asset and recordedAt, new id) as already persisted, without queueing or throwing', async () => {
+      readingRepo.insert.mockRejectedValue(redeliveryConflict());
+
+      await expect(service.ingest(reading)).resolves.toBeUndefined();
+
+      expect(persistenceQueue.add).not.toHaveBeenCalled();
+      expect(redis.set).toHaveBeenCalledTimes(1);
+      expect(queue.add).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not treat a redelivery as a permanent failure (no "dropped" error log)', async () => {
+      const errorLog = jest.spyOn(Logger.prototype, 'error');
+      readingRepo.insert.mockRejectedValue(redeliveryConflict());
+
+      await service.ingest(reading);
+
+      expect(errorLog).not.toHaveBeenCalled();
+      errorLog.mockRestore();
+    });
+
     describe('when the hand-off to Redis also fails', () => {
       beforeEach(() => {
         jest.useFakeTimers();
@@ -358,6 +385,14 @@ describe('TelemetryService', () => {
 
     it('treats a primary-key hit as success and still publishes (idempotent retry)', async () => {
       readingRepo.insert.mockRejectedValue(pgError('23505'));
+
+      await expect(service.persistDeferred(job)).resolves.toBe('persisted');
+
+      expect(queue.add).toHaveBeenCalledTimes(1);
+    });
+
+    it('treats a redelivery of an already stored reading as success and still publishes', async () => {
+      readingRepo.insert.mockRejectedValue(redeliveryConflict());
 
       await expect(service.persistDeferred(job)).resolves.toBe('persisted');
 

@@ -136,7 +136,7 @@ Assets are organised as **plant → location → asset**, and locations can nest
 Sensors publish JSON readings (`assetId`, `temperature`, `vibration`, `pressure`, `recordedAt`) to `factory/<plantId>/asset/<assetId>/telemetry` at QoS 1. The backend subscribes to `factory/+/asset/+/telemetry` as a NestJS MQTT microservice running alongside the HTTP server.
 
 - **Validation.** Payloads are validated before anything is stored: temperature −50 to 250, vibration 0 to 100, pressure 0 to 500, and `recordedAt` no more than 5 minutes in the future and no more than 24 hours in the past. Malformed or out-of-window messages are dropped and logged; unknown assets are dropped without retry.
-- **Storage.** Readings land in `telemetry_readings` with both `recorded_at` (device time) and `ingested_at` (server time), indexed by asset and time.
+- **Storage.** Readings land in `telemetry_readings` with both `recorded_at` (device time) and `ingested_at` (server time), indexed by asset and time. A reading is identified by `(asset_id, recorded_at)` under a unique index, so an MQTT QoS 1 redelivery is stored once.
 - **Latest-reading cache.** The newest reading per asset is cached in Redis under `telemetry:latest:<assetId>` and never overwritten by an older one. Reads fall back to PostgreSQL when the cache is empty or unavailable.
 - **Reads.** The API serves the latest reading per asset, a paginated history, a batch endpoint returning the latest reading for up to 50 assets in a single query, and a summary of readings received over a window.
 - **The rule.** One rule is implemented: an asset trips when its three most recent readings, ordered by `recorded_at` (with `ingested_at`, then `id`, only as tie-breakers), are all strictly above 80 °C. Ordering by recorded time means readings that arrive late or out of order, whether a replayed backlog or a retry queue draining after a Postgres outage, cannot displace newer readings, so they can neither make a recovered asset look hot nor hide a hot one. Vibration and pressure are stored and exposed but have no rules yet.
@@ -308,7 +308,7 @@ sequenceDiagram
     else Transient database error
         T->>PQ: Enqueue persistence job (job ID = reading ID)
         Note over PQ,PG: Retried with capped, jittered backoff
-        PQ->>PG: INSERT again (a unique violation counts as success)
+        PQ->>PG: INSERT again (a unique violation, on the ID or on asset + recordedAt, counts as success)
         PQ->>R: Cache as latest unless newer
         PQ->>Q: Enqueue evaluation job
     end
@@ -436,7 +436,7 @@ The frontend is a Vite-built React app served under `/app/`, styled with a hand-
 **Solution.**
 
 - The subscriber uses a fixed client ID, QoS 1, and a non-clean session, so the broker queues messages published while the backend is offline. The broker is configured to hold up to 100,000 queued messages per client for up to a day and to persist state to disk periodically.
-- Postgres errors are classified by SQLSTATE. Transient failures (connection loss, serialization, timeouts) are handed to a durable queue with up to 1000 attempts and capped, jittered backoff. Permanent failures are logged and not retried. A unique violation is treated as success, which makes retries idempotent because the reading ID is generated before the first insert and reused as the job ID.
+- Postgres errors are classified by SQLSTATE. Transient failures (connection loss, serialization, timeouts) are handed to a durable queue with up to 1000 attempts and capped, jittered backoff. Permanent failures are logged and not retried. A unique violation is treated as success. That makes retries idempotent, because the reading ID is generated before the first insert and reused as the job ID, and it makes broker redeliveries harmless, because a reading is also unique on `(asset_id, recorded_at)`. The cost is that two different readings from one asset with the identical `recordedAt` collapse into the first.
 - If a reading can be neither inserted nor queued, the system logs a `TELEMETRY READING LOST` error with the full payload rather than failing silently.
 - The `recordedAt` window and ordering the rule by recorded time keep a replayed backlog, or readings deferred through the persistence queue during an outage, from corrupting evaluation.
 

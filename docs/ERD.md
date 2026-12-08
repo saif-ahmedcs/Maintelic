@@ -182,7 +182,7 @@ erDiagram
         numeric temperature
         numeric vibration
         numeric pressure
-        timestamptz recorded_at
+        timestamptz recorded_at "unique with asset_id"
         timestamptz ingested_at
     }
 
