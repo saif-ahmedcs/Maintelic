@@ -119,6 +119,40 @@ describe('PlansListPage', () => {
     expect(await axe(container)).toHaveNoViolations();
   });
 
+  it('shows the asset tag, not the raw id, for assets beyond the first page of assets', async () => {
+    mockSession(['SUPERVISOR']);
+    await signIn({ accessToken: 'token', refreshToken: 'refresh' });
+
+    server.use(
+      http.get('/assets', ({ request }) => {
+        const page = Number(new URL(request.url).searchParams.get('page') ?? 1);
+        const asset =
+          page === 1
+            ? makeAsset({ id: 'asset-1', tag: 'PUMP-01' })
+            : makeAsset({ id: 'asset-101', tag: 'VALVE-101' });
+        return HttpResponse.json({
+          data: [asset],
+          meta: { page, limit: 100, total: 101, totalPages: 2 },
+        });
+      }),
+      http.get('/maintenance-plans', () =>
+        HttpResponse.json({
+          data: [makePlan({ assetId: 'asset-101' })],
+          meta: { page: 1, limit: 20, total: 1, totalPages: 1 },
+        }),
+      ),
+    );
+
+    renderPage();
+    const row = await screen.findByRole(
+      'row',
+      { name: /Quarterly lubrication/ },
+      { timeout: 5000 },
+    );
+    await waitFor(() => expect(row).toHaveTextContent('VALVE-101'));
+    expect(row).not.toHaveTextContent('asset-101');
+  });
+
   describe('delete', () => {
     const LUBE = makePlan({ id: 'plan-1', name: 'Quarterly lubrication' });
     const SEALS = makePlan({ id: 'plan-2', name: 'Seal inspection' });

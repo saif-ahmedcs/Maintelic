@@ -48,6 +48,28 @@ export async function listAssets(params: ListAssetsParams = {}) {
   return paginated(assetSchema).parse(data);
 }
 
+const ALL_ASSETS_PAGE_SIZE = 100; // backend MAX_PAGE_SIZE
+
+/**
+ * Walks every page of GET /assets (for pickers and label lookups that need
+ * the full fleet). The backend caps `limit` at 100, so a single request would
+ * silently drop every asset past the first page.
+ */
+export async function listAllAssets(): Promise<Asset[]> {
+  const query = {
+    limit: ALL_ASSETS_PAGE_SIZE,
+    sortBy: 'asset.tag',
+    sortDir: 'ASC',
+  } as const;
+  const first = await listAssets({ ...query, page: 1 });
+  const all = [...first.data];
+  for (let page = 2; page <= first.meta.totalPages; page += 1) {
+    const next = await listAssets({ ...query, page });
+    all.push(...next.data);
+  }
+  return all;
+}
+
 /** GET /assets/:id */
 export async function getAsset(id: string): Promise<Asset> {
   const data = await request<unknown>(`/assets/${id}`);

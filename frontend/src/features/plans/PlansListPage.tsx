@@ -9,7 +9,7 @@ import { Pagination } from '../../design/Pagination';
 import { StatusTag } from '../../design/StatusTag';
 import { Table, type TableColumn } from '../../design/Table';
 import { Tabs } from '../../design/Tabs';
-import { listAssets } from '../assets/api';
+import { listAllAssets } from '../assets/api';
 import { ApiError, toUserMessage } from '../../lib/api/errors';
 import { can } from '../../lib/auth/roles';
 import { useSession } from '../../lib/auth/session';
@@ -108,13 +108,13 @@ export default function PlansListPage() {
   });
 
   const assetsQuery = useQuery({
-    queryKey: ['assets', 'list', { limit: 100 }],
-    queryFn: () => listAssets({ limit: 100 }),
+    queryKey: ['assets', 'list', 'all'],
+    queryFn: listAllAssets,
   });
 
   const assetOptions = useMemo(
     () =>
-      (assetsQuery.data?.data ?? [])
+      (assetsQuery.data ?? [])
         .filter((asset) => asset.status !== 'DECOMMISSIONED')
         .map((asset) => ({
           value: asset.id,
@@ -125,7 +125,7 @@ export default function PlansListPage() {
 
   const assetLabelById = useMemo(() => {
     const map = new Map<string, string>();
-    for (const asset of assetsQuery.data?.data ?? []) {
+    for (const asset of assetsQuery.data ?? []) {
       map.set(asset.id, asset.tag);
     }
     return map;

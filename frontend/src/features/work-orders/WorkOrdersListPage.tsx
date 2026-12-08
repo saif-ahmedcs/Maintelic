@@ -13,7 +13,7 @@ import { Surface } from '../../design/Surface';
 import { ApiError, toUserMessage } from '../../lib/api/errors';
 import { can } from '../../lib/auth/roles';
 import { useSession } from '../../lib/auth/session';
-import { listAssets } from '../assets/api';
+import { listAllAssets } from '../assets/api';
 import { CreateWorkOrderDialog } from './CreateWorkOrderDialog';
 import { WorkOrderRow } from './WorkOrderRow';
 import {
@@ -82,12 +82,12 @@ export default function WorkOrdersListPage() {
   }
 
   const assetsQuery = useQuery({
-    queryKey: ['assets', 'list', { limit: 100 }],
-    queryFn: () => listAssets({ limit: 100 }),
+    queryKey: ['assets', 'list', 'all'],
+    queryFn: listAllAssets,
     staleTime: REFERENCE_STALE_TIME,
   });
 
-  const assetOptions: SelectOption[] = (assetsQuery.data?.data ?? []).map(
+  const assetOptions: SelectOption[] = (assetsQuery.data ?? []).map(
     (asset) => ({ value: asset.id, label: asset.tag }),
   );
 

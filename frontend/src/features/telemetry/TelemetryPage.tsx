@@ -5,7 +5,7 @@ import { Eyebrow } from '../../design/Eyebrow';
 import { Field } from '../../design/Field';
 import { Heading } from '../../design/Heading';
 import { Select, type SelectOption } from '../../design/Select';
-import { listAssets } from '../assets/api';
+import { listAllAssets } from '../assets/api';
 import { MAX_TELEMETRY_HISTORY_LIMIT } from './api';
 import { TelemetryPanel } from './TelemetryPanel';
 
@@ -30,17 +30,12 @@ export default function TelemetryPage() {
     : DEFAULT_RANGE;
 
   const assetsQuery = useQuery({
-    queryKey: [
-      'assets',
-      'list',
-      { limit: 100, sortBy: 'asset.tag', sortDir: 'ASC' },
-    ],
-    queryFn: () =>
-      listAssets({ limit: 100, sortBy: 'asset.tag', sortDir: 'ASC' }),
+    queryKey: ['assets', 'list', 'all'],
+    queryFn: listAllAssets,
     staleTime: REFERENCE_STALE_TIME,
   });
 
-  const assetOptions: SelectOption[] = (assetsQuery.data?.data ?? []).map(
+  const assetOptions: SelectOption[] = (assetsQuery.data ?? []).map(
     (asset) => ({ value: asset.id, label: asset.tag }),
   );
 
