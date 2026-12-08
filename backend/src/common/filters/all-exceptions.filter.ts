@@ -23,14 +23,9 @@ interface ErrorResponseBody {
 const POSTGRES_UNIQUE_VIOLATION = '23505';
 const POSTGRES_FOREIGN_KEY_VIOLATION = '23503';
 const POSTGRES_NOT_NULL_VIOLATION = '23502';
+const POSTGRES_SERIALIZATION_FAILURE = '40001';
+const POSTGRES_DEADLOCK_DETECTED = '40P01';
 
-/**
- * Express middleware (body-parser, raw-body, ...) reports client mistakes as
- * `http-errors` instances, not Nest `HttpException`s: a 413 PayloadTooLargeError
- * for an oversized body, a 400 SyntaxError for malformed JSON, and so on. They
- * carry a numeric `status`/`statusCode` and `expose: true` (http-errors only
- * sets it for 4xx), which marks the message as safe to return to the client.
- */
 interface ExposedHttpError {
   status?: number;
   statusCode?: number;
@@ -164,6 +159,15 @@ export class AllExceptionsFilter implements ExceptionFilter {
           statusCode: HttpStatus.BAD_REQUEST,
           error: 'Bad Request',
           message: 'A required field was missing',
+        };
+
+      case POSTGRES_DEADLOCK_DETECTED:
+      case POSTGRES_SERIALIZATION_FAILURE:
+        return {
+          statusCode: HttpStatus.CONFLICT,
+          error: 'Conflict',
+          message:
+            'The operation conflicted with a concurrent request and was not applied. Please retry.',
         };
       default:
         this.logger.error(`Unhandled DB error code: ${code}`, exception.stack);

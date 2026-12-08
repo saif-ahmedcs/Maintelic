@@ -461,6 +461,131 @@ describe('WorkOrdersService.complete', () => {
       expect(lockOrder).toBeLessThan(consumeOrder);
     });
 
+    describe('spare-part lock order (deadlock prevention)', () => {
+      const PART_A = '11111111-1111-4111-8111-111111111111';
+      const PART_B = '22222222-2222-4222-8222-222222222222';
+      const PART_C = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+
+      beforeEach(() => {
+        inventoryService.consume.mockImplementation(
+          async (_manager: unknown, sparePartId: string) => ({
+            sparePart: { id: sparePartId, sku: sparePartId, unitCost: 2 },
+            transaction: { id: `txn-${sparePartId}` },
+          }),
+        );
+      });
+
+      const consumedIds = () =>
+        inventoryService.consume.mock.calls.map((call) => call[1]);
+
+      it('consumes parts in the same global order whatever order the client sent them', async () => {
+        await service.complete(
+          'wo-1',
+          {
+            parts: [
+              { sparePartId: PART_B, quantityUsed: 1 },
+              { sparePartId: PART_A, quantityUsed: 1 },
+            ],
+          },
+          technician,
+        );
+        const reversedRequest = consumedIds();
+
+        inventoryService.consume.mockClear();
+        workOrder.status = WorkOrderStatus.IN_PROGRESS;
+
+        await service.complete(
+          'wo-1',
+          {
+            parts: [
+              { sparePartId: PART_A, quantityUsed: 1 },
+              { sparePartId: PART_B, quantityUsed: 1 },
+            ],
+          },
+          technician,
+        );
+        const forwardRequest = consumedIds();
+
+        expect(reversedRequest).toEqual([PART_A, PART_B]);
+        expect(forwardRequest).toEqual([PART_A, PART_B]);
+      });
+
+      it('orders by sparePartId across more than two parts', async () => {
+        await service.complete(
+          'wo-1',
+          {
+            parts: [
+              { sparePartId: PART_C, quantityUsed: 1 },
+              { sparePartId: PART_B, quantityUsed: 1 },
+              { sparePartId: PART_A, quantityUsed: 1 },
+            ],
+          },
+          technician,
+        );
+
+        expect(consumedIds()).toEqual([PART_A, PART_B, PART_C]);
+      });
+
+      it('treats upper- and lower-case spellings of a uuid as the same position', async () => {
+        const upperC = PART_C.toUpperCase();
+
+        await service.complete(
+          'wo-1',
+          {
+            parts: [
+              { sparePartId: upperC, quantityUsed: 1 },
+              { sparePartId: PART_B, quantityUsed: 1 },
+            ],
+          },
+          technician,
+        );
+
+        // 'a…' sorts after '2…' whether it is written 'A…' or 'a…'.
+        expect(consumedIds()).toEqual([PART_B, upperC]);
+      });
+
+      it('keeps repeated lines for the same part in request order and still consumes each', async () => {
+        await service.complete(
+          'wo-1',
+          {
+            parts: [
+              { sparePartId: PART_B, quantityUsed: 3 },
+              { sparePartId: PART_A, quantityUsed: 1 },
+              { sparePartId: PART_B, quantityUsed: 2 },
+            ],
+          },
+          technician,
+        );
+
+        expect(
+          inventoryService.consume.mock.calls.map((c) => [c[1], c[2]]),
+        ).toEqual([
+          [PART_A, 1],
+          [PART_B, 3],
+          [PART_B, 2],
+        ]);
+      });
+
+      it('does not mutate the caller’s dto and still records every part and the right total', async () => {
+        const parts = [
+          { sparePartId: PART_B, quantityUsed: 4 },
+          { sparePartId: PART_A, quantityUsed: 1 },
+        ];
+        const dto = { parts };
+
+        const result = await service.complete('wo-1', dto, technician);
+
+        expect(dto.parts).toBe(parts);
+        expect(parts.map((p) => p.sparePartId)).toEqual([PART_B, PART_A]);
+        expect(result.workOrderParts).toHaveLength(2);
+        expect(result.workOrderParts.map((p) => p.sparePartId).sort()).toEqual([
+          PART_A,
+          PART_B,
+        ]);
+        expect(result.totalCost).toBe(10); // (4 + 1) × unitCost 2
+      });
+    });
+
     it('rejects a second completion of an already COMPLETED work order without consuming stock', async () => {
       workOrder.status = WorkOrderStatus.COMPLETED;
 

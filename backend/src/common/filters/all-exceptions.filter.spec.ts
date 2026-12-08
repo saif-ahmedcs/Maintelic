@@ -107,10 +107,32 @@ describe('AllExceptionsFilter', () => {
     );
   });
 
+  it.each([
+    ['deadlock detected', '40P01'],
+    ['serialization failure', '40001'],
+  ])(
+    'maps a %s QueryFailedError (%s) to a retryable 409 without leaking the DB message',
+    (_label, code) => {
+      const { host, status, json } = mockHost();
+
+      filter.catch(queryFailedError(code), host);
+
+      expect(status).toHaveBeenCalledWith(409);
+      expect(json).toHaveBeenCalledWith(
+        expect.objectContaining({
+          statusCode: 409,
+          error: 'Conflict',
+          message: expect.stringContaining('retry'),
+        }),
+      );
+      expect(JSON.stringify(json.mock.calls[0][0])).not.toContain('db error');
+    },
+  );
+
   it('maps a QueryFailedError with an unmapped Postgres code to 500 without leaking the DB message', () => {
     const { host, status, json } = mockHost();
 
-    filter.catch(queryFailedError('40001'), host);
+    filter.catch(queryFailedError('57014'), host);
 
     expect(status).toHaveBeenCalledWith(500);
     expect(json).toHaveBeenCalledWith(

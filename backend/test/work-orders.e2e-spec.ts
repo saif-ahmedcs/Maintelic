@@ -370,5 +370,112 @@ describe('Work Orders — insufficient-stock rollback (e2e)', () => {
         .findOneByOrFail({ id: part.id });
       expect(partAfter.quantityOnHand).toBe(15);
     });
+
+    describe('two completions sharing the same parts in opposite order', () => {
+      const completeWith = (
+        workOrderId: string,
+        parts: { sparePartId: string; quantityUsed: number }[],
+      ) =>
+        request(app.getHttpServer())
+          .patch(`/work-orders/${workOrderId}/complete`)
+          .set('Authorization', `Bearer ${technicianToken}`)
+          .send({ parts })
+          .then((res) => res);
+
+      async function expectBothCompletedConsistently(
+        partA: SparePart,
+        partB: SparePart,
+        workOrderIds: string[],
+        startingStock: number,
+      ) {
+        for (const workOrderId of workOrderIds) {
+          const body = (
+            await request(app.getHttpServer())
+              .get(`/work-orders/${workOrderId}`)
+              .set('Authorization', `Bearer ${adminToken}`)
+              .expect(200)
+          ).body;
+          expect(body.status).toBe('COMPLETED');
+          expect(body.parts).toHaveLength(2);
+        }
+
+        for (const part of [partA, partB]) {
+          const after = await dataSource
+            .getRepository(SparePart)
+            .findOneByOrFail({ id: part.id });
+          expect(after.quantityOnHand).toBe(
+            startingStock - workOrderIds.length,
+          );
+
+          const txns = await dataSource
+            .getRepository(InventoryTransaction)
+            .find({ where: { sparePartId: part.id } });
+          expect(txns).toHaveLength(workOrderIds.length);
+          expect(
+            startingStock + txns.reduce((sum, t) => sum + t.deltaQuantity, 0),
+          ).toBe(after.quantityOnHand);
+        }
+      }
+
+      it('completes both (no deadlock, no 500) when WO1 sends [A, B] and WO2 sends [B, A] and the parts are contended', async () => {
+        const partA = await seedPart(100);
+        const partB = await seedPart(100);
+        const wo1 = await createInProgressWorkOrder('Opposite order WO1');
+        const wo2 = await createInProgressWorkOrder('Opposite order WO2');
+
+        // Hold A so WO1 ([A, B]) queues on A first. Without ordered locking,
+        // WO2 ([B, A]) then takes B and queues on A behind WO1; when A is
+        // released WO1 gets A and waits for B while WO2 holds B and waits for
+        // A — a guaranteed deadlock (Postgres 40P01 -> 500).
+        const [res1, res2] = await withSparePartLockHeld(
+          partA.id,
+          async (release) => {
+            const first = completeWith(wo1, [
+              { sparePartId: partA.id, quantityUsed: 1 },
+              { sparePartId: partB.id, quantityUsed: 1 },
+            ]);
+            await sleep(400);
+            const second = completeWith(wo2, [
+              { sparePartId: partB.id, quantityUsed: 1 },
+              { sparePartId: partA.id, quantityUsed: 1 },
+            ]);
+            await sleep(750);
+            await release();
+            return Promise.all([first, second]);
+          },
+        );
+
+        expect([res1.status, res2.status]).toEqual([200, 200]);
+        await expectBothCompletedConsistently(partA, partB, [wo1, wo2], 100);
+      }, 30_000);
+
+      it('completes every pair across repeated synchronized rounds', async () => {
+        const rounds = 8;
+        const partA = await seedPart(1000);
+        const partB = await seedPart(1000);
+        const workOrderIds: string[] = [];
+
+        for (let round = 0; round < rounds; round++) {
+          const wo1 = await createInProgressWorkOrder(`Round ${round} WO1`);
+          const wo2 = await createInProgressWorkOrder(`Round ${round} WO2`);
+          workOrderIds.push(wo1, wo2);
+
+          const [res1, res2] = await Promise.all([
+            completeWith(wo1, [
+              { sparePartId: partA.id, quantityUsed: 1 },
+              { sparePartId: partB.id, quantityUsed: 1 },
+            ]),
+            completeWith(wo2, [
+              { sparePartId: partB.id, quantityUsed: 1 },
+              { sparePartId: partA.id, quantityUsed: 1 },
+            ]),
+          ]);
+
+          expect([res1.status, res2.status]).toEqual([200, 200]);
+        }
+
+        await expectBothCompletedConsistently(partA, partB, workOrderIds, 1000);
+      }, 120_000);
+    });
   });
 });

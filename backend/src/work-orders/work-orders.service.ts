@@ -56,6 +56,14 @@ const SORTABLE_FIELDS = [
   'workOrder.priority',
 ];
 
+function compareSparePartLockOrder(a: string, b: string): number {
+  const left = a.toLowerCase();
+  const right = b.toLowerCase();
+  if (left < right) return -1;
+  if (left > right) return 1;
+  return 0;
+}
+
 @Injectable()
 export class WorkOrdersService {
   constructor(
@@ -143,7 +151,11 @@ export class WorkOrdersService {
     const createdParts: WorkOrderPart[] = [];
     let totalCost = 0;
 
-    for (const part of parts) {
+    const partsInLockOrder = [...parts].sort((a, b) =>
+      compareSparePartLockOrder(a.sparePartId, b.sparePartId),
+    );
+
+    for (const part of partsInLockOrder) {
       const { sparePart } = await this.inventoryService.consume(
         manager,
         part.sparePartId,
