@@ -1,6 +1,7 @@
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { queryClient } from '../../app/queryClient';
 import { server } from '../../test/msw/server';
 import type { AuthTokens, AuthUser } from '../../features/auth/api';
 import {
@@ -274,6 +275,91 @@ describe('signOut', () => {
 
     expect(result.current).toEqual({ status: 'unauthenticated', user: null });
     expect(getAccessToken()).toBeNull();
+  });
+});
+
+describe('query cache isolation between sessions', () => {
+  const ASSIGNEES = ['work-orders', 'assignees'];
+
+  function seedCache() {
+    queryClient.setQueryData(ASSIGNEES, [
+      { id: 'user-1', name: 'Jordan Reyes' },
+    ]);
+    expect(queryClient.getQueryData(ASSIGNEES)).toBeDefined();
+  }
+
+  it('clears the query cache on sign-out', async () => {
+    mockMeOk();
+    await signIn(TOKENS);
+    seedCache();
+
+    mockLogoutOk();
+    await act(async () => {
+      await signOut();
+    });
+
+    expect(queryClient.getQueryData(ASSIGNEES)).toBeUndefined();
+    expect(queryClient.getQueryCache().getAll()).toHaveLength(0);
+  });
+
+  it('clears the query cache even when the logout call fails', async () => {
+    mockMeOk();
+    await signIn(TOKENS);
+    seedCache();
+
+    server.use(
+      http.post('/auth/logout', () => new HttpResponse(null, { status: 500 })),
+    );
+    await act(async () => {
+      await signOut();
+    });
+
+    expect(queryClient.getQueryData(ASSIGNEES)).toBeUndefined();
+  });
+
+  it('clears the query cache when the session expires', async () => {
+    mockMeOk();
+    await signIn(TOKENS);
+    seedCache();
+
+    act(() => {
+      window.dispatchEvent(new Event(SESSION_EXPIRED_EVENT));
+    });
+
+    expect(queryClient.getQueryData(ASSIGNEES)).toBeUndefined();
+  });
+
+  it("does not expose a previous session's cache to the next sign-in", async () => {
+    mockMeOk();
+    await signIn(TOKENS);
+    seedCache();
+
+    // The previous session ends without going through signOut().
+    server.use(
+      http.get('/auth/me', () =>
+        HttpResponse.json({ ...ME, id: 'user-2', roles: ['TECHNICIAN'] }),
+      ),
+    );
+    await act(async () => {
+      await signIn(TOKENS);
+    });
+
+    expect(queryClient.getQueryData(ASSIGNEES)).toBeUndefined();
+  });
+
+  it('clears the query cache when the session cannot be restored', async () => {
+    seedCache();
+    server.use(
+      http.post('/auth/refresh', () =>
+        HttpResponse.json({ message: 'Unauthorized' }, { status: 401 }),
+      ),
+    );
+
+    await act(async () => {
+      await restoreSession();
+    });
+
+    expect(queryClient.getQueryData(ASSIGNEES)).toBeUndefined();
   });
 });
 

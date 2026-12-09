@@ -4,6 +4,7 @@ import {
   SESSION_EXPIRED_EVENT,
   refreshSession,
 } from '../api/client';
+import { queryClient } from '../../app/queryClient';
 import { isTransientFailure } from '../api/errors';
 import {
   getAccessToken as getStoredAccessToken,
@@ -34,6 +35,11 @@ function setState(next: SessionState): void {
   }
 }
 
+function clearCachedData(): void {
+  void queryClient.cancelQueries();
+  queryClient.clear();
+}
+
 function subscribe(listener: () => void): () => void {
   listeners.add(listener);
   return () => listeners.delete(listener);
@@ -48,12 +54,14 @@ export function getAccessToken(): string | null {
 }
 
 export async function signIn(tokens: AuthTokens): Promise<void> {
+  clearCachedData();
   setStoredAccessToken(tokens.accessToken);
   try {
     const user = await getMe();
     setState({ status: 'authenticated', user });
   } catch (error) {
     setStoredAccessToken(null);
+    clearCachedData();
     setState({ status: 'unauthenticated', user: null });
     throw error;
   }
@@ -72,11 +80,13 @@ export async function signOut(): Promise<void> {
     // Best-effort revocation; the session is cleared locally regardless.
   } finally {
     setStoredAccessToken(null);
+    clearCachedData();
     setState({ status: 'unauthenticated', user: null });
   }
 }
 
 function handleSessionExpired(): void {
+  clearCachedData();
   setState({ status: 'unauthenticated', user: null });
 }
 
@@ -98,6 +108,7 @@ export async function restoreSession(): Promise<void> {
       return;
     }
     setStoredAccessToken(null);
+    clearCachedData();
     setState({ status: 'unauthenticated', user: null });
   }
 }
