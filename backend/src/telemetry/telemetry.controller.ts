@@ -9,16 +9,26 @@ import {
   RECORDED_AT_PAST_TOLERANCE_MS,
   TelemetryReadingDto,
 } from './dto/telemetry-reading.dto';
+import { TelemetryInFlightTracker } from './telemetry-in-flight-tracker';
 import { TelemetryService } from './telemetry.service';
 
 @Controller()
 export class TelemetryController {
   private readonly logger = new Logger(TelemetryController.name);
 
-  constructor(private readonly telemetryService: TelemetryService) {}
+  constructor(
+    private readonly telemetryService: TelemetryService,
+    private readonly inFlight: TelemetryInFlightTracker,
+  ) {}
 
   @EventPattern('factory/+/asset/+/telemetry')
   async handleTelemetry(@Payload() payload: unknown): Promise<void> {
+    // MQTT.js has already acknowledged this message (PUBACK) by the time we
+    // run, so a graceful shutdown must wait for it: track it until it settles.
+    return this.inFlight.track(() => this.process(payload));
+  }
+
+  private async process(payload: unknown): Promise<void> {
     const correlationId = randomUUID();
 
     return RequestContext.run({ requestId: correlationId }, async () => {

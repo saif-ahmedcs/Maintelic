@@ -6,6 +6,7 @@ import { TelemetryController } from './telemetry.controller';
 import { TelemetryLatestController } from './telemetry-latest.controller';
 import { TelemetryReadingsController } from './telemetry-readings.controller';
 import { TelemetrySummaryController } from './telemetry-summary.controller';
+import { TelemetryInFlightTracker } from './telemetry-in-flight-tracker';
 import { TelemetryService } from './telemetry.service';
 import { TelemetryPersistenceProcessor } from './telemetry-persistence.processor';
 import { TelemetryQueueMaintenanceService } from './telemetry-queue-maintenance.service';
@@ -32,6 +33,7 @@ import { TelemetryReading } from './entities/telemetry-reading.entity';
   ],
   providers: [
     TelemetryService,
+    TelemetryInFlightTracker,
     TelemetryQueueMaintenanceService,
     TelemetryPersistenceProcessor,
   ],

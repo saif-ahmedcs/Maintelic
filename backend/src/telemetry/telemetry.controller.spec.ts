@@ -4,10 +4,12 @@ import {
   RECORDED_AT_PAST_TOLERANCE_MS,
 } from './dto/telemetry-reading.dto';
 import { TelemetryController } from './telemetry.controller';
+import { TelemetryInFlightTracker } from './telemetry-in-flight-tracker';
 
 describe('TelemetryController', () => {
   let controller: TelemetryController;
   let telemetryService: { ingest: jest.Mock };
+  let inFlight: TelemetryInFlightTracker;
 
   const validPayload = {
     assetId: 'd57d9ca9-0d4a-4151-ad92-88c8ab13b930',
@@ -22,11 +24,30 @@ describe('TelemetryController', () => {
     jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
 
     telemetryService = { ingest: jest.fn(async () => undefined) };
-    controller = new TelemetryController(telemetryService as any);
+    inFlight = new TelemetryInFlightTracker();
+    controller = new TelemetryController(telemetryService as any, inFlight);
   });
 
   afterEach(() => {
     jest.restoreAllMocks();
+  });
+
+  it('tracks a reading as in flight until it has been ingested, so shutdown can wait for it', async () => {
+    let finishIngest!: () => void;
+    telemetryService.ingest.mockImplementation(
+      () => new Promise<void>((resolve) => (finishIngest = resolve)),
+    );
+
+    const handling = controller.handleTelemetry({
+      ...validPayload,
+      recordedAt: new Date().toISOString(),
+    });
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(inFlight.size).toBe(1);
+
+    finishIngest();
+    await handling;
+    expect(inFlight.size).toBe(0);
   });
 
   it('ingests a reading whose recordedAt matches the server clock', async () => {
