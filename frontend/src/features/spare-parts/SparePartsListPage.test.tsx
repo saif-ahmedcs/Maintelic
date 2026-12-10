@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { axe } from 'jest-axe';
 import { HttpResponse, http } from 'msw';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useParams } from 'react-router-dom';
 import { afterEach, describe, expect, it } from 'vitest';
 import { server } from '../../test/msw/server';
 import { signIn, signOut } from '../../lib/auth/session';
@@ -33,6 +33,11 @@ afterEach(async () => {
   await signOut();
 });
 
+function SparePartDetailProbe() {
+  const { id } = useParams<{ id: string }>();
+  return <p>Spare part detail route: {id}</p>;
+}
+
 function renderPage() {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
@@ -40,7 +45,10 @@ function renderPage() {
   return render(
     <QueryClientProvider client={queryClient}>
       <MemoryRouter initialEntries={['/app/spare-parts']}>
-        <SparePartsListPage />
+        <Routes>
+          <Route path="/app/spare-parts" element={<SparePartsListPage />} />
+          <Route path="/spare-parts/:id" element={<SparePartDetailProbe />} />
+        </Routes>
       </MemoryRouter>
     </QueryClientProvider>,
   );
@@ -319,5 +327,71 @@ describe('SparePartsListPage', () => {
     // Quantity is untouched and the tag follows the server's recomputation.
     expect(within(updatedRow).getByText('8')).toBeInTheDocument();
     expect(within(updatedRow).getByText('LOW STOCK')).toBeInTheDocument();
+  });
+
+  it.each([['VIEWER'], ['TECHNICIAN'], ['SUPERVISOR'], ['ADMIN']])(
+    'navigates to the spare part detail page when a %s clicks a row',
+    async (role) => {
+      const user = userEvent.setup();
+      mockSession([role]);
+      await signIn({ accessToken: 'token', refreshToken: 'refresh' });
+
+      server.use(
+        http.get('/spare-parts', () =>
+          HttpResponse.json({
+            data: [
+              makePart({ id: 'sp-42', sku: 'VALVE-42', name: 'Check valve' }),
+            ],
+            meta: { page: 1, limit: 20, total: 1, totalPages: 1 },
+          }),
+        ),
+      );
+
+      renderPage();
+
+      const row = await screen.findByRole(
+        'row',
+        { name: /VALVE-42/ },
+        { timeout: 5000 },
+      );
+      await user.click(row);
+
+      expect(
+        await screen.findByText('Spare part detail route: sp-42'),
+      ).toBeInTheDocument();
+    },
+  );
+
+  it('opens action dialogs without navigating to the detail page', async () => {
+    const user = userEvent.setup();
+    mockSession(['ADMIN']);
+    await signIn({ accessToken: 'token', refreshToken: 'refresh' });
+
+    server.use(
+      http.get('/spare-parts', () =>
+        HttpResponse.json({
+          data: [
+            makePart({ id: 'sp-42', sku: 'VALVE-42', name: 'Check valve' }),
+          ],
+          meta: { page: 1, limit: 20, total: 1, totalPages: 1 },
+        }),
+      ),
+    );
+
+    renderPage();
+
+    const row = await screen.findByRole(
+      'row',
+      { name: /VALVE-42/ },
+      { timeout: 5000 },
+    );
+
+    await user.click(within(row).getByRole('button', { name: 'Restock' }));
+    expect(
+      await screen.findByRole('dialog', { name: 'Restock VALVE-42' }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText(/Spare part detail route/),
+    ).not.toBeInTheDocument();
   });
 });

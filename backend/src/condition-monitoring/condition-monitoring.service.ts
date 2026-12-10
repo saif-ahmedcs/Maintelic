@@ -189,7 +189,7 @@ export class ConditionMonitoringService {
     }
 
     this.logger.warn(
-      `Condition monitoring: asset ${savedAsset.tag} (${savedAsset.id}) is CRITICAL, work order ${savedWorkOrder.id} opened${keepExistingNotification ? ' (existing alert kept)' : ''}`,
+      `Condition monitoring: asset ${savedAsset.tag} (${savedAsset.id}) marked CRITICAL, work order ${savedWorkOrder.id} opened${keepExistingNotification ? ' (existing alert kept)' : ''}`,
     );
   }
 

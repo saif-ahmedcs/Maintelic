@@ -261,6 +261,7 @@ export default function PlansListPage() {
                 : 'No maintenance plans yet.'
             }
             rowKey={(row) => row.id}
+            onRowClick={(row) => navigate(`/plans/${row.id}`)}
           />
 
           {meta && (

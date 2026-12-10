@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Button } from '../../design/Button';
 import { Dialog } from '../../design/Dialog';
@@ -42,6 +42,7 @@ function errorMessage(error: unknown): string {
 }
 
 export default function SparePartsListPage() {
+  const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { user } = useSession();
   const roles = user?.roles ?? [];
@@ -248,6 +249,7 @@ export default function SparePartsListPage() {
             loading={sparePartsQuery.isPending}
             empty="No spare parts in the catalog yet."
             rowKey={(row) => row.id}
+            onRowClick={(row) => navigate(`/spare-parts/${row.id}`)}
           />
 
           {meta && (

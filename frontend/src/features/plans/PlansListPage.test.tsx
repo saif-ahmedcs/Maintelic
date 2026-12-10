@@ -3,7 +3,13 @@ import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { axe } from 'jest-axe';
 import { HttpResponse, http } from 'msw';
-import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
+import {
+  MemoryRouter,
+  Route,
+  Routes,
+  useLocation,
+  useParams,
+} from 'react-router-dom';
 import { afterEach, describe, expect, it } from 'vitest';
 import { server } from '../../test/msw/server';
 import { signIn, signOut } from '../../lib/auth/session';
@@ -39,6 +45,11 @@ function LocationProbe() {
   return <div data-testid="location">{location.search}</div>;
 }
 
+function PlanDetailProbe() {
+  const { id } = useParams<{ id: string }>();
+  return <p>Plan detail route: {id}</p>;
+}
+
 function renderPage(url = '/app/plans') {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
@@ -56,6 +67,7 @@ function renderPage(url = '/app/plans') {
               </>
             }
           />
+          <Route path="/plans/:id" element={<PlanDetailProbe />} />
         </Routes>
       </MemoryRouter>
     </QueryClientProvider>,
@@ -409,5 +421,72 @@ describe('PlansListPage', () => {
         'Gone deleted.',
       );
     });
+  });
+
+  it('navigates to the plan detail page when a row is clicked', async () => {
+    const user = userEvent.setup();
+    mockSession(['VIEWER']);
+    await signIn({ accessToken: 'token', refreshToken: 'refresh' });
+
+    server.use(
+      http.get('/assets', () =>
+        HttpResponse.json({
+          data: [makeAsset({})],
+          meta: { page: 1, limit: 100, total: 1, totalPages: 1 },
+        }),
+      ),
+      http.get('/maintenance-plans', () =>
+        HttpResponse.json({
+          data: [makePlan({ id: 'plan-99', name: 'Belt inspection' })],
+          meta: { page: 1, limit: 20, total: 1, totalPages: 1 },
+        }),
+      ),
+    );
+
+    renderPage();
+
+    const row = await screen.findByRole(
+      'row',
+      { name: /Belt inspection/ },
+      { timeout: 5000 },
+    );
+    await user.click(row);
+
+    expect(
+      await screen.findByText('Plan detail route: plan-99'),
+    ).toBeInTheDocument();
+  });
+
+  it('opens Edit without navigating to the plan detail page', async () => {
+    const user = userEvent.setup();
+    mockSession(['SUPERVISOR']);
+    await signIn({ accessToken: 'token', refreshToken: 'refresh' });
+
+    server.use(
+      http.get('/assets', () =>
+        HttpResponse.json({
+          data: [makeAsset({})],
+          meta: { page: 1, limit: 100, total: 1, totalPages: 1 },
+        }),
+      ),
+      http.get('/maintenance-plans', () =>
+        HttpResponse.json({
+          data: [makePlan({ id: 'plan-99', name: 'Belt inspection' })],
+          meta: { page: 1, limit: 20, total: 1, totalPages: 1 },
+        }),
+      ),
+    );
+
+    renderPage();
+
+    const row = await screen.findByRole(
+      'row',
+      { name: /Belt inspection/ },
+      { timeout: 5000 },
+    );
+    await user.click(within(row).getByRole('button', { name: 'Edit' }));
+
+    expect(await screen.findByRole('dialog')).toBeInTheDocument();
+    expect(screen.queryByText(/Plan detail route/)).not.toBeInTheDocument();
   });
 });
